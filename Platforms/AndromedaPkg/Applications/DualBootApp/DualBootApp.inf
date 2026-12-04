@@ -38,6 +38,7 @@
   gEfiPartitionInfoProtocolGuid
   gEfiHiiFontProtocolGuid
   gEfiDevicePathProtocolGuid
+  gEfiLoadedImageProtocolGuid
 
 [Guids]
   gEfiFileInfoGuid
