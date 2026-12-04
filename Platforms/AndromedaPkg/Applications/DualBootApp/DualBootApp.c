@@ -1,0 +1,592 @@
+/** @file  DualBootApp.c  —  K20 Pro 双系统切换器（UEFI 应用骨架）
+
+  设计要点
+  ----------
+  1. 不编进固件：作为 .efi 放在 ESP，由 Mu 的 Boot Manager 启动。
+  2. 选 Android：把 ESP 上的 android/boot.img 写进 GPT 名为 boot 的分区，
+     然后 ColdReset；ABL 重新上电后加载的即为 Android 内核。
+  3. 选 Windows：直接返回 EFI_SUCCESS，交回固件继续按原顺序引导。
+  4. 所有写操作前后都校验（magic / 回读），失败只报错不重启。
+
+  待办 / 需实测
+  ----------
+  - 音量键能否通过 ConIn 读到（取决于 Mu 的按键映射）
+  - 中文字形依赖固件自带字体，图形字体缺失时需换成点阵图
+  - 触摸暂未支持
+**/
+
+#include <Uefi.h>
+#include <Library/UefiLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiRuntimeServicesTableLib.h>
+#include <Library/MemoryAllocationLib.h>
+#include <Library/BaseMemoryLib.h>
+#include <Library/PrintLib.h>
+
+#include <Guid/FileInfo.h>
+#include <Protocol/GraphicsOutput.h>
+#include <Protocol/SimpleFileSystem.h>
+#include <Protocol/BlockIo.h>
+#include <Protocol/PartitionInfo.h>
+#include <Protocol/HiiFont.h>
+
+#define UI_BG       0x000B0D10
+#define UI_CARD     0x00151A21
+#define UI_CARD_SEL 0x00101A2B
+#define UI_LINE     0x002A323D
+#define UI_TEXT     0x00E8EDF5
+#define UI_DIM      0x008A96A8
+#define UI_ACCENT   0x004FC3F7
+#define UI_WARN     0x00FFB020
+#define UI_WHITE    0x00FFFFFF
+
+#define IMG_WIN     L"\\android\\windows.bmp"
+#define IMG_AND     L"\\android\\android.bmp"
+#define IMG_BOOT    L"\\android\\boot.img"
+
+#define TIMEOUT_SEC  10
+#define MAX_IMG_SIZE (160u * 1024u * 1024u)
+
+typedef enum { SEL_WINDOWS = 0, SEL_ANDROID = 1 } SELECTION;
+
+STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *mGop      = NULL;
+STATIC EFI_HII_FONT_PROTOCOL        *mFont     = NULL;
+STATIC UINTN                         mWidth    = 0;
+STATIC UINTN                         mHeight   = 0;
+
+STATIC CONST CHAR16 *mTitle   = L"K20 Pro  Dual Boot";
+STATIC CONST CHAR16 *mSub     = L"\u8BF7\u9009\u62E9\u8981\u542F\u52A8\u7684\u7CFB\u7EDF";
+STATIC CONST CHAR16 *mWinName = L"Windows 11";
+STATIC CONST CHAR16 *mWinDesc = L"ARM64 \u00B7 \u4ECE ESP \u5F15\u5BFC";
+STATIC CONST CHAR16 *mAndName = L"Android";
+STATIC CONST CHAR16 *mAndDesc = L"\u5199\u5165 boot \u5206\u533A\u540E\u91CD\u542F";
+STATIC CONST CHAR16 *mHint    = L"\u97F3\u91CF\u952E\u9009\u62E9 \u00B7 \u7535\u6E90\u952E\u786E\u8BA4";
+STATIC CONST CHAR16 *mConfirm = L"\u786E\u8BA4\u5207\u6362\u5230 Android\uFF1F";
+STATIC CONST CHAR16 *mConfirm2= L"\u4F1A\u6539\u5199 boot \u5206\u533A\uFF0C\u4E2D\u65AD\u53EF\u80FD\u65E0\u6CD5\u5F00\u673A";
+STATIC CONST CHAR16 *mYesNo   = L"VOL+ = \u786E\u8BA4    VOL- = \u53D6\u6D88";
+
+/* ------------------------------------------------------------------ */
+/* 基础绘图                                                            */
+/* ------------------------------------------------------------------ */
+
+STATIC UINT32
+ToPixel (UINT32 Rgb)
+{
+  return Rgb;
+}
+
+STATIC EFI_STATUS
+FillRect (UINTN X, UINTN Y, UINTN W, UINTN H, UINT32 Rgb)
+{
+  EFI_STATUS                         Status;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL      Pixel;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL     *Row;
+  UINTN                              i;
+
+  if (mGop == NULL || W == 0 || H == 0) {
+    return EFI_INVALID_PARAMETER;
+  }
+  if (X + W > mWidth)  { W = mWidth  - X; }
+  if (Y + H > mHeight) { H = mHeight - Y; }
+
+  Pixel.Blue  = (UINT8)(Rgb & 0xFF);
+  Pixel.Green = (UINT8)((Rgb >> 8) & 0xFF);
+  Pixel.Red   = (UINT8)((Rgb >> 16) & 0xFF);
+  Pixel.Reserved = 0;
+
+  Row = AllocatePool (W * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  if (Row == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+  for (i = 0; i < W; i++) {
+    Row[i] = Pixel;
+  }
+
+  for (i = 0; i < H; i++) {
+    Status = mGop->Blt (
+      mGop, Row, EfiBltBufferToVideo,
+      0, 0, X, Y + i, W, 1, 0
+      );
+    if (EFI_ERROR (Status)) {
+      break;
+    }
+  }
+
+  FreePool (Row);
+  return Status;
+}
+
+STATIC VOID
+StrokeRect (UINTN X, UINTN Y, UINTN W, UINTN H, UINTN T, UINT32 Rgb)
+{
+  FillRect (X, Y, W, T, Rgb);
+  FillRect (X, Y + H - T, W, T, Rgb);
+  FillRect (X, Y, T, H, Rgb);
+  FillRect (X + W - T, Y, T, H, Rgb);
+}
+
+STATIC UINTN
+DrawString (UINTN X, UINTN Y, CONST CHAR16 *Str, UINT32 Rgb, UINTN Size)
+{
+  EFI_STATUS           Status;
+  EFI_IMAGE_OUTPUT     Blt;
+  EFI_HII_ROW_INFO    *RowInfo = NULL;
+  UINTN                RowCount = 0;
+  EFI_FONT_DISPLAY_INFO FontInfo;
+
+  if (mFont == NULL || Str == NULL) {
+    return 0;
+  }
+
+  ZeroMem (&Blt, sizeof (Blt));
+  Blt.Width  = (UINT16)mWidth;
+  Blt.Height = (UINT16)mHeight;
+  Blt.Image.Screen = mGop;
+
+  ZeroMem (&FontInfo, sizeof (FontInfo));
+  FontInfo.ForegroundColor.ForegroundColor = Rgb;
+  FontInfo.BackgroundColor.BackgroundColor = UI_BG;
+  FontInfo.FontInfoMask = EFI_FONT_DISPLAY_INFO_FOREGROUND_COLOR |
+                          EFI_FONT_DISPLAY_INFO_BACKGROUND_COLOR;
+
+  Status = mFont->StringToImage (
+    mFont, EFI_HII_IGNORE_IF_NO_GLYPH | EFI_HII_OUT_FLAG_CLIP |
+    EFI_HII_OUT_FLAG_CLIP_CLEAN_X, Str, &FontInfo, &Blt,
+    X, Y, &RowInfo, &RowCount, sizeof (EFI_HII_ROW_INFO)
+    );
+  if (EFI_ERROR (Status)) {
+    if (RowInfo != NULL) {
+      FreePool (RowInfo);
+    }
+    return 0;
+  }
+  if (RowInfo != NULL) {
+    FreePool (RowInfo);
+  }
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* BMP 解码（仅 24/32bpp BI_RGB，bottom-up）                            */
+/* ------------------------------------------------------------------ */
+
+STATIC EFI_STATUS
+BlitBmp (CONST UINT8 *Data, UINTN Size, UINTN DstX, UINTN DstY, UINTN MaxW, UINTN MaxH, UINT32 BackColor)
+{
+  UINT32                        DataOffset, HdrSize;
+  INT32                         W, H;
+  UINT16                        Bpp;
+  UINT32                        Compression;
+  UINTN                         RowBytes, SrcStride, DstStride;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buf;
+  UINTN                         x, y, Row;
+  UINT8                         R, G, B, A;
+
+  if (Size < 54 || Data[0] != 'B' || Data[1] != 'M') {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  DataOffset  = *(UINT32 *)(Data + 10);
+  HdrSize     = *(UINT32 *)(Data + 14);
+  W           = *(INT32  *)(Data + 18);
+  H           = *(INT32  *)(Data + 22);
+  Bpp         = *(UINT16 *)(Data + 28);
+  Compression = *(UINT32 *)(Data + 30);
+
+  if ((Bpp != 24 && Bpp != 32) || Compression != 0 || W <= 0 || H == 0) {
+    return EFI_UNSUPPORTED;
+  }
+
+  SrcStride = ((UINTN)W * (Bpp / 8) + 3) & ~(UINTN)3;
+  RowBytes  = (UINTN)W * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL);
+
+  Buf = AllocatePool (RowBytes * (UINTN)(H < 0 ? -H : H));
+  if (Buf == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  for (y = 0; y < (UINTN)(H < 0 ? -H : H); y++) {
+    Row = (H > 0) ? (UINTN)(H - 1 - y) : y;   /* bottom-up */
+    for (x = 0; x < (UINTN)W; x++) {
+      CONST UINT8 *P = Data + DataOffset + Row * SrcStride + x * (Bpp / 8);
+      B = P[0]; G = P[1]; R = P[2];
+      A = (Bpp == 32) ? P[3] : 0xFF;
+      if (A != 0xFF) {
+        UINT8 Br = (UINT8)((BackColor >> 16) & 0xFF);
+        UINT8 Bg = (UINT8)((BackColor >> 8)  & 0xFF);
+        UINT8 Bb = (UINT8)( BackColor        & 0xFF);
+        R = (UINT8)((R * A + Br * (255 - A)) / 255);
+        G = (UINT8)((G * A + Bg * (255 - A)) / 255);
+        B = (UINT8)((B * A + Bb * (255 - A)) / 255);
+      }
+      Buf[y * (UINTN)W + x].Red = R;
+      Buf[y * (UINTN)W + x].Green = G;
+      Buf[y * (UINTN)W + x].Blue = B;
+      Buf[y * (UINTN)W + x].Reserved = 0;
+    }
+  }
+
+  DstStride = RowBytes;
+  for (y = 0; y < (UINTN)(H < 0 ? -H : H); y++) {
+    if (DstY + y >= mHeight) break;
+    mGop->Blt (mGop, Buf + y * (UINTN)W, EfiBltBufferToVideo,
+               0, 0, DstX, DstY + y, (UINTN)W, 1, DstStride);
+  }
+
+  FreePool (Buf);
+  return EFI_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ */
+/* 文件系统                                                            */
+/* ------------------------------------------------------------------ */
+
+STATIC EFI_FILE_PROTOCOL *
+OpenEspRoot (VOID)
+{
+  EFI_STATUS                     Status;
+  EFI_HANDLE                    *Handles = NULL;
+  UINTN                          Count = 0, i;
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;
+  EFI_FILE_PROTOCOL             *Root = NULL;
+
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid,
+                                    NULL, &Count, &Handles);
+  if (EFI_ERROR (Status)) {
+    return NULL;
+  }
+
+  for (i = 0; i < Count; i++) {
+    Status = gBS->HandleProtocol (Handles[i], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs);
+    if (EFI_ERROR (Status)) continue;
+    if (EFI_ERROR (Fs->OpenVolume (Fs, &Root))) continue;
+    /* 只要第一个可读卷即可；ESP 是唯一 FAT 卷 */
+    break;
+  }
+
+  FreePool (Handles);
+  return Root;
+}
+
+STATIC EFI_STATUS
+ReadWholeFile (EFI_FILE_PROTOCOL *Dir, CONST CHAR16 *Path, UINT8 **OutBuf, UINTN *OutSize)
+{
+  EFI_STATUS         Status;
+  EFI_FILE_PROTOCOL *File = NULL;
+  EFI_FILE_INFO     *Info = NULL;
+  UINTN              InfoSize = 0, Size;
+  UINT8             *Buf;
+
+  Status = Dir->Open (Dir, &File, (CHAR16 *)Path, EFI_FILE_MODE_READ, 0);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = File->GetInfo (File, &gEfiFileInfoGuid, &InfoSize, NULL);
+  if (Status != EFI_BUFFER_TOO_SMALL) { File->Close (File); return Status; }
+  Info = AllocatePool (InfoSize);
+  if (Info == NULL) { File->Close (File); return EFI_OUT_OF_RESOURCES; }
+  Status = File->GetInfo (File, &gEfiFileInfoGuid, &InfoSize, Info);
+  if (EFI_ERROR (Status)) { FreePool (Info); File->Close (File); return Status; }
+
+  Size = (UINTN)Info->FileSize;
+  FreePool (Info);
+  if (Size == 0 || Size > MAX_IMG_SIZE) { File->Close (File); return EFI_LOAD_ERROR; }
+
+  Buf = AllocatePool (Size);
+  if (Buf == NULL) { File->Close (File); return EFI_OUT_OF_RESOURCES; }
+
+  Status = File->Read (File, &Size, Buf);
+  File->Close (File);
+  if (EFI_ERROR (Status)) { FreePool (Buf); return Status; }
+
+  *OutBuf  = Buf;
+  *OutSize = Size;
+  return EFI_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ */
+/* 分区与写入                                                          */
+/* ------------------------------------------------------------------ */
+
+STATIC EFI_BLOCK_IO_PROTOCOL *
+FindPartitionByName (CONST CHAR16 *Name)
+{
+  EFI_STATUS                Status;
+  EFI_HANDLE               *Handles = NULL;
+  UINTN                     Count = 0, i;
+  EFI_PARTITION_INFO_PROTOCOL *Pi;
+  EFI_BLOCK_IO_PROTOCOL    *Bio = NULL;
+
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiPartitionInfoProtocolGuid,
+                                    NULL, &Count, &Handles);
+  if (EFI_ERROR (Status)) {
+    return NULL;
+  }
+
+  for (i = 0; i < Count; i++) {
+    Status = gBS->HandleProtocol (Handles[i], &gEfiPartitionInfoProtocolGuid, (VOID **)&Pi);
+    if (EFI_ERROR (Status)) continue;
+    if (Pi->Type != PARTITION_TYPE_GPT) continue;
+    if (StrCmp ((CHAR16 *)Pi->Info.Gpt.PartitionName, (CHAR16 *)Name) == 0) {
+      if (!EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiBlockIoProtocolGuid, (VOID **)&Bio))) {
+        break;
+      }
+    }
+  }
+
+  FreePool (Handles);
+  return Bio;
+}
+
+STATIC EFI_STATUS
+WriteImageToBoot (EFI_BLOCK_IO_PROTOCOL *Bio, CONST UINT8 *Image, UINTN Size)
+{
+  EFI_STATUS Status;
+  UINTN      BlockSize, Chunk, Offset, Blocks;
+  UINT8     *Tmp;
+  UINT64     Capacity;
+
+  if (Bio == NULL || Bio->Media == NULL || !Bio->Media->MediaPresent) {
+    return EFI_NOT_FOUND;
+  }
+  if (Size < 8 || CompareMem (Image, "ANDROID!", 8) != 0) {
+    return EFI_INVALID_PARAMETER;   /* 不是 Android boot image */
+  }
+
+  BlockSize = Bio->Media->BlockSize;
+  Capacity  = (Bio->Media->LastBlock + 1) * BlockSize;
+  if (Size > Capacity) {
+    return EFI_VOLUME_FULL;
+  }
+
+  Chunk = 4 * 1024 * 1024;
+  Chunk = (Chunk / BlockSize) * BlockSize;   /* 对齐到块 */
+  if (Chunk == 0) Chunk = BlockSize;
+
+  Tmp = AllocatePool (Chunk);
+  if (Tmp == NULL) return EFI_OUT_OF_RESOURCES;
+
+  for (Offset = 0; Offset < Size; Offset += Chunk) {
+    UINTN Len = Size - Offset;
+    if (Len > Chunk) Len = Chunk;
+    UINTN BlocksThis = (Len + BlockSize - 1) / BlockSize;
+    UINTN BytesThis  = BlocksThis * BlockSize;
+
+    ZeroMem (Tmp, Chunk);
+    CopyMem (Tmp, Image + Offset, Len);
+
+    Status = Bio->WriteBlocks (Bio, Bio->Media->MediaId, Offset / BlockSize, BytesThis, Tmp);
+    if (EFI_ERROR (Status)) {
+      FreePool (Tmp);
+      return Status;
+    }
+  }
+
+  FreePool (Tmp);
+
+  /* 回读校验首块 */
+  Tmp = AllocatePool (BlockSize);
+  if (Tmp != NULL) {
+    Status = Bio->ReadBlocks (Bio, Bio->Media->MediaId, 0, BlockSize, Tmp);
+    if (!EFI_ERROR (Status) && CompareMem (Tmp, Image, 8) != 0) {
+      Status = EFI_DEVICE_ERROR;
+    }
+    FreePool (Tmp);
+  }
+
+  return Status;
+}
+
+/* ------------------------------------------------------------------ */
+/* 界面                                                                */
+/* ------------------------------------------------------------------ */
+
+STATIC VOID
+DrawCard (UINTN X, UINTN Y, UINTN W, UINTN H, BOOLEAN Selected,
+          CONST UINT8 *Icon, UINTN IconSize, CONST CHAR16 *Name, CONST CHAR16 *Desc)
+{
+  UINT32 Bg = Selected ? UI_CARD_SEL : UI_CARD;
+
+  FillRect (X, Y, W, H, Bg);
+  StrokeRect (X, Y, W, H, Selected ? 4 : 2, Selected ? UI_ACCENT : UI_LINE);
+
+  if (Icon != NULL) {
+    BlitBmp (Icon, IconSize, X + 24, Y + (H - 128) / 2, 128, 128, Bg);
+  }
+
+  DrawString (X + 176, Y + H / 2 - 34, Name, UI_TEXT,  26);
+  DrawString (X + 176, Y + H / 2 + 4,  Desc, UI_DIM,   16);
+}
+
+STATIC VOID
+DrawUi (SELECTION Sel, UINTN RemainSec, CONST UINT8 *WinIcon, UINTN WinIconSize,
+        CONST UINT8 *AndIcon, UINTN AndIconSize)
+{
+  UINTN CardW = mWidth - 96;
+  UINTN CardH = 200;
+  UINTN Left  = 48;
+  UINTN Top   = (mHeight - CardH * 2 - 40) / 2;
+  CHAR16 Buf[96];
+
+  FillRect (0, 0, mWidth, mHeight, UI_BG);
+
+  DrawString (Left, 120, mTitle, UI_TEXT, 30);
+  DrawString (Left, 180, mSub,   UI_DIM,  18);
+
+  DrawCard (Left, Top,                    CardW, CardH, Sel == SEL_WINDOWS,
+            WinIcon, WinIconSize, mWinName, mWinDesc);
+  DrawCard (Left, Top + CardH + 40,       CardW, CardH, Sel == SEL_ANDROID,
+            AndIcon, AndIconSize, mAndName, mAndDesc);
+
+  DrawString (Left, mHeight - 190, mHint, UI_DIM, 18);
+  UnicodeSPrint (Buf, sizeof (Buf), L"\u65E0\u64CD\u4F5C %d \u79D2\u540E\u9ED8\u8BA4\u8FDB\u5165",
+                 (UINT32)RemainSec);
+  DrawString (Left, mHeight - 150, Buf, UI_WARN, 18);
+}
+
+STATIC BOOLEAN
+ConfirmSwitch (VOID)
+{
+  CHAR16 Buf[16];
+  UINTN  Left = mWidth / 2 - 300;
+  UINTN  Top  = mHeight / 2 - 140;
+
+  FillRect (Left, Top, 600, 280, UI_CARD);
+  StrokeRect (Left, Top, 600, 280, 4, UI_ACCENT);
+  DrawString (Left + 40, Top + 60,  mConfirm,  UI_TEXT, 22);
+  DrawString (Left + 40, Top + 110, mConfirm2, UI_DIM,  16);
+  DrawString (Left + 40, Top + 190, mYesNo,    UI_ACCENT, 18);
+
+  for (;;) {
+    EFI_INPUT_KEY Key;
+    if (!EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
+      if (Key.ScanCode == 0x01) return TRUE;    /* SCAN_UP   -> 确认 */
+      if (Key.ScanCode == 0x02) return FALSE;   /* SCAN_DOWN -> 取消 */
+      if (Key.UnicodeChar == L'y' || Key.UnicodeChar == L'Y') return TRUE;
+      if (Key.UnicodeChar == 0x1B) return FALSE;
+      if (Key.UnicodeChar == 0x0D) return TRUE;
+    }
+    gBS->Stall (20000);
+  }
+  UnicodeSPrint (Buf, sizeof (Buf), L"");
+  return FALSE;
+}
+
+/* ------------------------------------------------------------------ */
+/* 入口                                                                */
+/* ------------------------------------------------------------------ */
+
+EFI_STATUS
+EFIAPI
+UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
+{
+  EFI_STATUS               Status;
+  EFI_FILE_PROTOCOL       *Root = NULL;
+  UINT8                   *WinIcon = NULL, *AndIcon = NULL, *BootImg = NULL;
+  UINTN                    WinIconSize = 0, AndIconSize = 0, BootImgSize = 0;
+  EFI_EVENT                TimerEvent = NULL, WaitList[2];
+  SELECTION                Sel = SEL_ANDROID;
+  UINTN                    Remain = TIMEOUT_SEC;
+  BOOLEAN                  Timeout = FALSE;
+
+  Status = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mGop);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  mWidth  = mGop->Mode->Info->HorizontalResolution;
+  mHeight = mGop->Mode->Info->VerticalResolution;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiHiiFontProtocolGuid, NULL, (VOID **)&mFont))) {
+    /* 字体可用，文字才画得出来 */
+  }
+
+  Root = OpenEspRoot ();
+  if (Root != NULL) {
+    ReadWholeFile (Root, IMG_WIN, &WinIcon, &WinIconSize);
+    ReadWholeFile (Root, IMG_AND, &AndIcon, &AndIconSize);
+  }
+
+  Status = gBS->CreateEvent (EVT_TIMER, TPL_APPLICATION, NULL, NULL, &TimerEvent);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  gBS->SetTimer (TimerEvent, TimerPeriodic, 10000000ULL);  /* 1s */
+
+  WaitList[0] = gST->ConIn->WaitForKey;
+  WaitList[1] = TimerEvent;
+
+  for (;;) {
+    DrawUi (Sel, Remain, WinIcon, WinIconSize, AndIcon, AndIconSize);
+
+    UINTN Index = 0;
+    Status = gBS->WaitForEvent (2, WaitList, &Index);
+
+    if (Index == 1) {                    /* 计时器 */
+      if (Remain > 0) {
+        Remain--;
+        continue;
+      }
+      Timeout = TRUE;
+      break;                             /* 超时 -> 按 Sel 处理 */
+    }
+
+    EFI_INPUT_KEY Key;
+    if (EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
+      continue;
+    }
+
+    if (Key.ScanCode == 0x01 || Key.UnicodeChar == L'1') {        /* UP */
+      Sel = SEL_WINDOWS; Remain = TIMEOUT_SEC;
+    } else if (Key.ScanCode == 0x02 || Key.UnicodeChar == L'2') { /* DOWN */
+      Sel = SEL_ANDROID; Remain = TIMEOUT_SEC;
+    } else if (Key.UnicodeChar == 0x0D) {                          /* ENTER */
+      break;
+    } else if (Key.UnicodeChar == 0x1B) {                          /* ESC -> Windows */
+      Sel = SEL_WINDOWS; break;
+    }
+  }
+
+  gBS->SetTimer (TimerEvent, TimerCancel, 0);
+  gBS->CloseEvent (TimerEvent);
+
+  if (Sel == SEL_WINDOWS) {
+    return EFI_SUCCESS;                  /* 交回固件，继续按顺序引导 Windows */
+  }
+
+  /* ---- 切 Android ---- */
+  /* 超时自动选择时不再弹确认框：主人要求 10 秒无操作直接进 Android */
+  if (!Timeout && !ConfirmSwitch ()) {
+    return EFI_SUCCESS;
+  }
+
+  if (Root == NULL || EFI_ERROR (ReadWholeFile (Root, IMG_BOOT, &BootImg, &BootImgSize))) {
+    FillRect (0, mHeight - 240, mWidth, 80, UI_BG);
+    DrawString (48, mHeight - 210, L"ESP \u4E0A\u627E\u4E0D\u5230 \\android\\boot.img", UI_WARN, 20);
+    gBS->Stall (3000000);
+    return EFI_NOT_FOUND;
+  }
+
+  {
+    EFI_BLOCK_IO_PROTOCOL *Bio = FindPartitionByName (L"boot");
+    if (Bio == NULL) {
+      DrawString (48, mHeight - 210, L"\u627E\u4E0D\u5230\u540D\u4E3A boot \u7684\u5206\u533A", UI_WARN, 20);
+      gBS->Stall (3000000);
+      return EFI_NOT_FOUND;
+    }
+
+    Status = WriteImageToBoot (Bio, BootImg, BootImgSize);
+    if (EFI_ERROR (Status)) {
+      DrawString (48, mHeight - 210, L"\u5199\u5165 boot \u5206\u533A\u5931\u8D25\uFF0C\u672A\u91CD\u542F", UI_WARN, 20);
+      gBS->Stall (5000000);
+      return Status;
+    }
+  }
+
+  FreePool (BootImg);
+  if (WinIcon != NULL) FreePool (WinIcon);
+  if (AndIcon != NULL) FreePool (AndIcon);
+
+  gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+  return EFI_SUCCESS;
+}
