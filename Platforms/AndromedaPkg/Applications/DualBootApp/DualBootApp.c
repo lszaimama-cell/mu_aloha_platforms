@@ -22,6 +22,7 @@
 #include <Library/MemoryAllocationLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/PrintLib.h>
+#include <Library/DevicePathLib.h>
 
 #include <Guid/FileInfo.h>
 #include <Protocol/GraphicsOutput.h>
@@ -55,6 +56,8 @@
 typedef enum { SEL_WINDOWS = 0, SEL_ANDROID = 1 } SELECTION;
 
 STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *mGop      = NULL;
+STATIC EFI_DEVICE_PATH_PROTOCOL     *mEspDevPath = NULL;
+STATIC EFI_FILE_PROTOCOL            *mRootForLog = NULL;
 STATIC EFI_HII_FONT_PROTOCOL        *mFont     = NULL;
 STATIC UINTN                         mWidth    = 0;
 STATIC UINTN                         mHeight   = 0;
@@ -443,9 +446,6 @@ WriteImageToBoot (EFI_BLOCK_IO_PROTOCOL *Bio, CONST UINT8 *Image, UINTN Size)
 /* ------------------------------------------------------------------ */
 /* 调试日志（写到 ESP 的 \dualboot.log，TWRP 里可以读）                 */
 /* ------------------------------------------------------------------ */
-
-STATIC EFI_FILE_PROTOCOL *mRootForLog = NULL;
-STATIC EFI_DEVICE_PATH_PROTOCOL *mEspDevPath = NULL;
 
 STATIC VOID
 LogMsg (CONST CHAR16 *Msg)
