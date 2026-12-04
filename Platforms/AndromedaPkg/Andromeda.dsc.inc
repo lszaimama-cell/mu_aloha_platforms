@@ -440,7 +440,7 @@
   VariablePolicyLib|MdeModulePkg/Library/VariablePolicyLib/VariablePolicyLibRuntimeDxe.inf
 
 [Components.common]
-  AndromedaPkg/Applications/DualBootApp/DualBootApp.inf
+  Platforms/AndromedaPkg/Applications/DualBootApp/DualBootApp.inf
   AdvLoggerPkg/AdvancedFileLogger/AdvancedFileLogger.inf
 
   ArmPkg/Drivers/ArmGicDxe/ArmGicDxe.inf
