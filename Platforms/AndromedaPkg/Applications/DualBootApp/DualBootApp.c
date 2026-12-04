@@ -942,10 +942,11 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 
   /* ---- 主菜单 ---- */
   for (;;) {
+    UINTN Index = 0;
+
     DrawUi (Sel, Remain, WinIcon, WinIconSize, AndIcon, AndIconSize);
 
     {
-      UINTN Index = 0;
       Status = gBS->WaitForEvent (mWaitCount, WaitList, &Index);
       if (Index == 1) {
         if (Remain > 0) {
@@ -1005,16 +1006,15 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 
   /* ---- 高级选项子菜单（进入即停止倒计时）---- */
   if (Sel == SEL_ADVANCED) {
-    UINTN ASel = 0;
+    UINTN   ASel = 0;
+    UINTN   AIdx = 0;
     BOOLEAN Done = FALSE;
     gBS->SetTimer (TimerEvent, TimerCancel, 0);
 
     while (!Done) {
       EFI_INPUT_KEY Key;
       DrawAdvanced (ASel);
-      if (EFI_ERROR (gST->ConIn->WaitKey (gST->ConIn->WaitForKey))) {
-        continue;
-      }
+      gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &AIdx);
       if (EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
         continue;
       }
