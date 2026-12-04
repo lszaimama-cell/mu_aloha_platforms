@@ -44,6 +44,10 @@
 #define IMG_AND     L"\\android\\android.bmp"
 #define IMG_BOOT    L"\\android\\boot.img"
 
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof (a) / sizeof ((a)[0]))
+#endif
+
 #define TIMEOUT_SEC  10
 #define MAX_IMG_SIZE (160u * 1024u * 1024u)
 
@@ -408,6 +412,56 @@ WriteImageToBoot (EFI_BLOCK_IO_PROTOCOL *Bio, CONST UINT8 *Image, UINTN Size)
 }
 
 /* ------------------------------------------------------------------ */
+/* 转发启动（把自己当成 Windows 引导的“外壳”）                          */
+/* ------------------------------------------------------------------ */
+
+STATIC EFI_STATUS
+ChainloadFile (EFI_HANDLE ImageHandle, EFI_FILE_PROTOCOL *Root, CONST CHAR16 *Path)
+{
+  EFI_STATUS  Status;
+  UINT8      *Buf = NULL;
+  UINTN       Size = 0;
+  EFI_HANDLE  Child = NULL;
+
+  Status = ReadWholeFile (Root, Path, &Buf, &Size);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = gBS->LoadImage (FALSE, ImageHandle, NULL, Buf, Size, &Child);
+  FreePool (Buf);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = gBS->StartImage (Child, NULL, NULL);
+  gBS->UnloadImage (Child);
+  return Status;
+}
+
+STATIC EFI_STATUS
+ChainloadWindows (EFI_HANDLE ImageHandle, EFI_FILE_PROTOCOL *Root)
+{
+  STATIC CONST CHAR16 *Paths[] = {
+    L"\\EFI\\Microsoft\\Boot\\bootmgfw_orig.efi",
+    L"\\EFI\\BOOT\\BOOTAA64_orig.EFI",
+    L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
+    L"\\EFI\\BOOT\\BOOTAA64.EFI"
+  };
+  UINTN i;
+
+  if (Root == NULL) {
+    return EFI_NOT_FOUND;
+  }
+  for (i = 0; i < ARRAY_SIZE (Paths); i++) {
+    if (!EFI_ERROR (ChainloadFile (ImageHandle, Root, Paths[i]))) {
+      return EFI_SUCCESS;
+    }
+  }
+  return EFI_NOT_FOUND;
+}
+
+/* ------------------------------------------------------------------ */
 /* 界面                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -559,7 +613,14 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   gBS->CloseEvent (TimerEvent);
 
   if (Sel == SEL_WINDOWS) {
-    return EFI_SUCCESS;                  /* 交回固件，继续按顺序引导 Windows */
+    /* 若本程序被放在 Windows 引导位上（bootmgfw.efi），需要主动转发 */
+    Status = ChainloadWindows (ImageHandle, Root);
+    if (EFI_ERROR (Status)) {
+      FillRect (0, mHeight - 240, mWidth, 80, UI_BG);
+      DrawString (48, mHeight - 210, L"\u627E\u4E0D\u5230 Windows \u5F15\u5BFC\uFF08bootmgfw_orig.efi\uFF09", UI_WARN, 20);
+      gBS->Stall (5000000);
+    }
+    return EFI_SUCCESS;
   }
 
   /* ---- 切 Android ---- */
