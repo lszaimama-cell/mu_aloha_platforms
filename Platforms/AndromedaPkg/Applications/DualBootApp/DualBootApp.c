@@ -154,7 +154,7 @@ StrokeRect (UINTN X, UINTN Y, UINTN W, UINTN H, UINTN T, UINT32 Rgb)
 }
 
 STATIC UINTN
-StrLen (CONST CHAR16 *S)
+DbStrLen (CONST CHAR16 *S)
 {
   UINTN N = 0;
   while (S != NULL && S[N] != 0) N++;
@@ -172,7 +172,7 @@ DrawText (UINTN X, UINTN Y, CONST CHAR16 *Str, UINT32 Rgb, UINT32 BgRgb, UINTN S
   if (Str == NULL || Scale == 0) {
     return;
   }
-  Len = StrLen (Str);
+  Len = DbStrLen (Str);
   if (Len == 0) {
     return;
   }
