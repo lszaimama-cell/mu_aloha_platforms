@@ -31,6 +31,7 @@
 #include <Protocol/PartitionInfo.h>
 #include <Protocol/HiiFont.h>
 #include <Protocol/DevicePath.h>
+#include "font5x7.h"
 
 #define UI_BG       0x000B0D10
 #define UI_CARD     0x00151A21
@@ -57,23 +58,24 @@ typedef enum { SEL_WINDOWS = 0, SEL_ANDROID = 1 } SELECTION;
 
 STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *mGop      = NULL;
 STATIC EFI_DEVICE_PATH_PROTOCOL     *mEspDevPath = NULL;
+STATIC UINTN                         mSfsCount   = 0;
+STATIC BOOLEAN                       mEspOk      = FALSE;
 STATIC EFI_FILE_PROTOCOL            *mRootForLog = NULL;
 STATIC EFI_HII_FONT_PROTOCOL        *mFont     = NULL;
 STATIC UINTN                         mWidth    = 0;
 STATIC UINTN                         mHeight   = 0;
 STATIC EFI_IMAGE_OUTPUT             *mBlt      = NULL;
-STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL mFgPixel, mBgPixel;
 
-STATIC CONST CHAR16 *mTitle   = L"K20 Pro  Dual Boot";
-STATIC CONST CHAR16 *mSub     = L"\u8BF7\u9009\u62E9\u8981\u542F\u52A8\u7684\u7CFB\u7EDF";
-STATIC CONST CHAR16 *mWinName = L"Windows 11";
-STATIC CONST CHAR16 *mWinDesc = L"ARM64 \u00B7 \u4ECE ESP \u5F15\u5BFC";
-STATIC CONST CHAR16 *mAndName = L"Android";
-STATIC CONST CHAR16 *mAndDesc = L"\u5199\u5165 boot \u5206\u533A\u540E\u91CD\u542F";
-STATIC CONST CHAR16 *mHint    = L"\u97F3\u91CF\u952E\u9009\u62E9 \u00B7 \u7535\u6E90\u952E\u786E\u8BA4";
-STATIC CONST CHAR16 *mConfirm = L"\u786E\u8BA4\u5207\u6362\u5230 Android\uFF1F";
-STATIC CONST CHAR16 *mConfirm2= L"\u4F1A\u6539\u5199 boot \u5206\u533A\uFF0C\u4E2D\u65AD\u53EF\u80FD\u65E0\u6CD5\u5F00\u673A";
-STATIC CONST CHAR16 *mYesNo   = L"VOL+ = \u786E\u8BA4    VOL- = \u53D6\u6D88";
+STATIC CONST CHAR16 *mTitle   = L"K20 PRO DUAL BOOT";
+STATIC CONST CHAR16 *mSub     = L"SELECT SYSTEM";
+STATIC CONST CHAR16 *mWinName = L"WINDOWS 11";
+STATIC CONST CHAR16 *mWinDesc = L"ARM64 / ESP BOOT";
+STATIC CONST CHAR16 *mAndName = L"ANDROID";
+STATIC CONST CHAR16 *mAndDesc = L"WRITE BOOT + REBOOT";
+STATIC CONST CHAR16 *mHint    = L"VOL+/- SELECT   POWER = OK";
+STATIC CONST CHAR16 *mConfirm = L"SWITCH TO ANDROID?";
+STATIC CONST CHAR16 *mConfirm2= L"WILL WRITE BOOT PARTITION";
+STATIC CONST CHAR16 *mYesNo   = L"VOL+ YES    VOL- NO";
 
 /* ------------------------------------------------------------------ */
 /* 基础绘图                                                            */
@@ -151,46 +153,84 @@ StrokeRect (UINTN X, UINTN Y, UINTN W, UINTN H, UINTN T, UINT32 Rgb)
 }
 
 STATIC UINTN
-DrawString (UINTN X, UINTN Y, CONST CHAR16 *Str, UINT32 Rgb, UINTN Size)
+StrLen (CONST CHAR16 *S)
 {
-  EFI_STATUS           Status;
-  EFI_FONT_DISPLAY_INFO FontInfo;
-  EFI_HII_ROW_INFO    *RowInfo = NULL;
-  UINTN                RowCount = 0;
-  EFI_IMAGE_OUTPUT    *Blt;
+  UINTN N = 0;
+  while (S != NULL && S[N] != 0) N++;
+  return N;
+}
 
-  if (mFont == NULL || Str == NULL || mBlt == NULL) {
-    return 0;
+/* 用内置 5x7 点阵字体画 ASCII 字符串，Scale 为放大倍数 */
+STATIC VOID
+DrawText (UINTN X, UINTN Y, CONST CHAR16 *Str, UINT32 Rgb, UINT32 BgRgb, UINTN Scale)
+{
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buf;
+  UINTN                          Len, W, H, i, r, c, gi;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Fg;
+
+  if (Str == NULL || Scale == 0) {
+    return;
+  }
+  Len = StrLen (Str);
+  if (Len == 0) {
+    return;
+  }
+  W = Len * 6 * Scale;
+  H = 7 * Scale;
+
+  Buf = AllocatePool (W * H * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  if (Buf == NULL) {
+    return;
+  }
+  Fg = MakePixel (Rgb);
+  {
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL Bg = MakePixel (BgRgb);
+    for (i = 0; i < W * H; i++) {
+      Buf[i] = Bg;
+    }
   }
 
-  mFgPixel = MakePixel (Rgb);
-  mBgPixel = MakePixel (UI_BG);
-
-  ZeroMem (&FontInfo, sizeof (FontInfo));
-  FontInfo.FontInfo.FontSize     = (UINT16)(Size ? Size : 16);
-  FontInfo.ForegroundColor       = mFgPixel;
-  FontInfo.BackgroundColor       = mBgPixel;
-
-  Blt = mBlt;
-  Blt->Width        = (UINT16)mWidth;
-  Blt->Height       = (UINT16)mHeight;
-  Blt->Image.Screen = mGop;
-
-  Status = mFont->StringToImage (
-             mFont,
-             EFI_HII_IGNORE_IF_NO_GLYPH | EFI_HII_OUT_FLAG_CLIP | EFI_HII_OUT_FLAG_CLIP_CLEAN_X,
-             (CHAR16 *)Str,
-             &FontInfo,
-             &Blt,
-             X, Y,
-             &RowInfo, &RowCount, NULL
-             );
-
-  if (RowInfo != NULL) {
-    FreePool (RowInfo);
+  for (i = 0; i < Len; i++) {
+    CHAR16 Ch = Str[i];
+    UINTN  Off = 0;
+    BOOLEAN Found = FALSE;
+    for (gi = 0; gi < FONT_COUNT; gi++) {
+      if ((CHAR16)mFontChars[gi] == Ch) {
+        Off = gi;
+        Found = TRUE;
+        break;
+      }
+    }
+    if (!Found) {
+      continue;
+    }
+    for (r = 0; r < 7; r++) {
+      UINT8 Row = mFont5x7[Off][r];
+      for (c = 0; c < 5; c++) {
+        if ((Row & (0x10 >> c)) == 0) {
+          continue;
+        }
+        {
+          UINTN px, py;
+          for (py = 0; py < Scale; py++) {
+            for (px = 0; px < Scale; px++) {
+              UINTN idx = (r * Scale + py) * W + (i * 6 + c) * Scale + px;
+              if (idx < W * H) {
+                Buf[idx] = Fg;
+              }
+            }
+          }
+        }
+      }
+    }
   }
-  (VOID)Status;
-  return 0;
+
+  for (r = 0; r < H; r++) {
+    if (Y + r >= mHeight) break;
+    mGop->Blt (mGop, Buf + r * W, EfiBltBufferToVideo,
+               0, 0, X, Y + r, W, 1, W * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  }
+  FreePool (Buf);
 }
 
 /* ------------------------------------------------------------------ */
@@ -300,6 +340,7 @@ OpenEspRoot (VOID)
     return NULL;
   }
 
+  mSfsCount = Count;
   for (i = 0; i < Count; i++) {
     Status = gBS->HandleProtocol (Handles[i], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs);
     if (EFI_ERROR (Status)) continue;
@@ -516,8 +557,8 @@ ChainloadWindows (EFI_HANDLE ImageHandle)
   STATIC CONST CHAR16 *Paths[] = {
     L"\\EFI\\Microsoft\\Boot\\bootmgfw_orig.efi",
     L"\\EFI\\BOOT\\BOOTAA64_orig.EFI",
-    L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
-    L"\\EFI\\BOOT\\BOOTAA64.EFI"
+    L"\\EFI\\BOOT\\bootaa64_orig.efi",
+    L"\\EFI\\Microsoft\\Boot\\bootmgr.efi"
   };
   UINTN i;
 
@@ -548,8 +589,18 @@ DrawCard (UINTN X, UINTN Y, UINTN W, UINTN H, BOOLEAN Selected,
     BlitBmp (Icon, IconSize, X + 24, Y + (H - 128) / 2, 128, 128, Bg);
   }
 
-  DrawString (X + 176, Y + H / 2 - 34, Name, UI_TEXT,  26);
-  DrawString (X + 176, Y + H / 2 + 4,  Desc, UI_DIM,   16);
+  DrawText (X + 176, Y + H / 2 - 34, Name, UI_TEXT, Bg, 3);
+  DrawText (X + 176, Y + H / 2 + 4,  Desc, UI_DIM, Bg, 2);
+}
+
+STATIC VOID
+DrawDiag (VOID)
+{
+  CHAR16 Buf[64];
+  UINTN  Y = 60;
+
+  UnicodeSPrint (Buf, sizeof (Buf), L"SFS=%d ESP=%d", (UINT32)mSfsCount, (UINT32)(mEspOk ? 1 : 0));
+  DrawText (48, Y, Buf, UI_WARN, UI_BG, 2);
 }
 
 STATIC VOID
@@ -564,18 +615,18 @@ DrawUi (SELECTION Sel, UINTN RemainSec, CONST UINT8 *WinIcon, UINTN WinIconSize,
 
   FillRect (0, 0, mWidth, mHeight, UI_BG);
 
-  DrawString (Left, 120, mTitle, UI_TEXT, 30);
-  DrawString (Left, 180, mSub,   UI_DIM,  18);
+  DrawDiag ();
+  DrawText (Left, 120, mTitle, UI_TEXT, UI_BG, 4);
+  DrawText (Left, 180, mSub, UI_DIM, UI_BG, 2);
 
   DrawCard (Left, Top,                    CardW, CardH, Sel == SEL_WINDOWS,
             WinIcon, WinIconSize, mWinName, mWinDesc);
   DrawCard (Left, Top + CardH + 40,       CardW, CardH, Sel == SEL_ANDROID,
             AndIcon, AndIconSize, mAndName, mAndDesc);
 
-  DrawString (Left, mHeight - 190, mHint, UI_DIM, 18);
-  UnicodeSPrint (Buf, sizeof (Buf), L"\u65E0\u64CD\u4F5C %d \u79D2\u540E\u9ED8\u8BA4\u8FDB\u5165",
-                 (UINT32)RemainSec);
-  DrawString (Left, mHeight - 150, Buf, UI_WARN, 18);
+  DrawText (Left, mHeight - 190, mHint, UI_DIM, UI_BG, 2);
+  UnicodeSPrint (Buf, sizeof (Buf), L"%d SEC -> ANDROID", (UINT32)RemainSec);
+  DrawText (Left, mHeight - 150, Buf, UI_WARN, UI_BG, 2);
 }
 
 STATIC BOOLEAN
@@ -586,9 +637,9 @@ ConfirmSwitch (VOID)
 
   FillRect (Left, Top, 600, 280, UI_CARD);
   StrokeRect (Left, Top, 600, 280, 4, UI_ACCENT);
-  DrawString (Left + 40, Top + 60,  mConfirm,  UI_TEXT, 22);
-  DrawString (Left + 40, Top + 110, mConfirm2, UI_DIM,  16);
-  DrawString (Left + 40, Top + 190, mYesNo,    UI_ACCENT, 18);
+  DrawText (Left + 40, Top + 60,  mConfirm, UI_TEXT, UI_CARD, 3);
+  DrawText (Left + 40, Top + 110, mConfirm2, UI_DIM, UI_CARD, 2);
+  DrawText (Left + 40, Top + 190, mYesNo, UI_ACCENT, UI_CARD, 2);
 
   for (;;) {
     EFI_INPUT_KEY Key;
@@ -624,6 +675,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   ConnectAll ();
   Root = OpenEspRoot ();
   mRootForLog = Root;
+  mEspOk = (Root != NULL);
   LogMsg (L"START");
 
   Status = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mGop);
@@ -636,9 +688,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   LogMsg (L"GOP_OK");
   StageColor (0x00CC0000);        /* 1 红：程序跑起来 + 拿到 GOP */
 
-  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiHiiFontProtocolGuid, NULL, (VOID **)&mFont))) {
-    /* 字体可用，文字才画得出来 */
-  }
+  (VOID)gBS->LocateProtocol (&gEfiHiiFontProtocolGuid, NULL, (VOID **)&mFont);
   mBlt = AllocateZeroPool (sizeof (EFI_IMAGE_OUTPUT));
 
   if (Root != NULL) {
@@ -707,7 +757,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
     Status = ChainloadWindows (ImageHandle);
     if (EFI_ERROR (Status)) {
       FillRect (0, mHeight - 240, mWidth, 80, UI_BG);
-      DrawString (48, mHeight - 210, L"\u627E\u4E0D\u5230 Windows \u5F15\u5BFC\uFF08bootmgfw_orig.efi\uFF09", UI_WARN, 20);
+      DrawText (48, mHeight - 210, L"NO WINDOWS BOOT FILE", UI_WARN, UI_BG, 3);
       gBS->Stall (5000000);
     }
     return EFI_SUCCESS;
@@ -721,7 +771,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 
   if (Root == NULL || EFI_ERROR (ReadWholeFile (Root, IMG_BOOT, &BootImg, &BootImgSize))) {
     FillRect (0, mHeight - 240, mWidth, 80, UI_BG);
-    DrawString (48, mHeight - 210, L"ESP \u4E0A\u627E\u4E0D\u5230 \\android\\boot.img", UI_WARN, 20);
+    DrawText (48, mHeight - 210, L"NO /ANDROID/BOOT.IMG", UI_WARN, UI_BG, 3);
     gBS->Stall (3000000);
     return EFI_NOT_FOUND;
   }
@@ -729,14 +779,14 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   {
     EFI_BLOCK_IO_PROTOCOL *Bio = FindPartitionByName (L"boot");
     if (Bio == NULL) {
-      DrawString (48, mHeight - 210, L"\u627E\u4E0D\u5230\u540D\u4E3A boot \u7684\u5206\u533A", UI_WARN, 20);
+      DrawText (48, mHeight - 210, L"NO BOOT PARTITION", UI_WARN, UI_BG, 3);
       gBS->Stall (3000000);
       return EFI_NOT_FOUND;
     }
 
     Status = WriteImageToBoot (Bio, BootImg, BootImgSize);
     if (EFI_ERROR (Status)) {
-      DrawString (48, mHeight - 210, L"\u5199\u5165 boot \u5206\u533A\u5931\u8D25\uFF0C\u672A\u91CD\u542F", UI_WARN, 20);
+      DrawText (48, mHeight - 210, L"WRITE FAILED - NOT REBOOTED", UI_WARN, UI_BG, 3);
       gBS->Stall (5000000);
       return Status;
     }
