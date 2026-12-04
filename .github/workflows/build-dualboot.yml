@@ -27,6 +27,8 @@ jobs:
           grep -a "error:" out/build.log | head -40 > out/errors.txt
           tail -40 out/build.log > out/tail.txt
           find Build -iname 'DualBootApp.efi' -exec cp -v {} out/ \;
+          echo "## ci_artifacts:"; find Build -path '*ci_artifacts*' -type f | head
+          find Build -path '*ci_artifacts*' -type f -exec cp -v {} out/ \;
           ls -lh out
 
       - uses: actions/upload-artifact@v4
