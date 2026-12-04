@@ -62,6 +62,8 @@ STATIC EFI_DEVICE_PATH_PROTOCOL     *mEspDevPath = NULL;
 STATIC UINTN                         mSfsCount   = 0;
 STATIC BOOLEAN                       mEspOk      = FALSE;
 STATIC EFI_HANDLE                    mOwnDevHandle = NULL;
+STATIC EFI_STATUS                    mChainStatus  = 0;
+STATIC UINTN                         mChainPath    = 0;
 STATIC EFI_FILE_PROTOCOL            *mRootForLog = NULL;
 STATIC EFI_HII_FONT_PROTOCOL        *mFont     = NULL;
 STATIC UINTN                         mWidth    = 0;
@@ -606,15 +608,42 @@ ChainloadFile (EFI_HANDLE ImageHandle, CONST CHAR16 *Path)
     return EFI_OUT_OF_RESOURCES;
   }
 
+  /* 方式 1：让固件自己去读文件并加载（带设备路径） */
   Status = gBS->LoadImage (TRUE, ImageHandle, DevPath, NULL, 0, &Child);
-  FreePool (DevPath);
-  if (EFI_ERROR (Status)) {
-    return Status;
+  if (!EFI_ERROR (Status)) {
+    Status = gBS->StartImage (Child, NULL, NULL);
+    mChainStatus = Status;
+    if (!EFI_ERROR (Status)) {
+      return EFI_SUCCESS;
+    }
+    gBS->UnloadImage (Child);
+    Child = NULL;
+  } else {
+    mChainStatus = Status;
   }
 
-  Status = gBS->StartImage (Child, NULL, NULL);
-  gBS->UnloadImage (Child);
-  return Status;
+  /* 方式 2：我们自己读进内存，再带设备路径加载 */
+  {
+    UINT8 *Buf = NULL;
+    UINTN  Size = 0;
+    if (!EFI_ERROR (ReadWholeFile (mRootForLog, Path, &Buf, &Size))) {
+      Status = gBS->LoadImage (FALSE, ImageHandle, DevPath, Buf, Size, &Child);
+      if (!EFI_ERROR (Status)) {
+        Status = gBS->StartImage (Child, NULL, NULL);
+        mChainStatus = Status;
+        gBS->UnloadImage (Child);
+      } else {
+        mChainStatus = Status;
+      }
+      FreePool (Buf);
+      if (!EFI_ERROR (Status)) {
+        return EFI_SUCCESS;
+      }
+    }
+  }
+
+  FreePool (DevPath);
+  return mChainStatus;
 }
 
 STATIC EFI_STATUS
@@ -629,7 +658,9 @@ ChainloadWindows (EFI_HANDLE ImageHandle)
   UINTN i;
 
   for (i = 0; i < ARRAY_SIZE (Paths); i++) {
-    EFI_STATUS St = ChainloadFile (ImageHandle, Paths[i]);
+    EFI_STATUS St;
+    mChainPath = i + 1;
+    St = ChainloadFile (ImageHandle, Paths[i]);
     LogMsg ((St == EFI_SUCCESS) ? L"CHAIN_OK" : L"CHAIN_FAIL");
     if (!EFI_ERROR (St)) {
       return EFI_SUCCESS;
@@ -665,8 +696,10 @@ DrawDiag (VOID)
   CHAR16 Buf[64];
   UINTN  Y = 60;
 
-  UnicodeSPrint (Buf, sizeof (Buf), L"SFS=%d ESP=%d DP=%d",
-                 (UINT32)mSfsCount, (UINT32)(mEspOk ? 1 : 0), (UINT32)(mEspDevPath != NULL ? 1 : 0));
+  UnicodeSPrint (Buf, sizeof (Buf), L"SFS=%d ESP=%d DP=%d CH=%lx P=%d",
+                 (UINT32)mSfsCount, (UINT32)(mEspOk ? 1 : 0),
+                 (UINT32)(mEspDevPath != NULL ? 1 : 0),
+                 (UINT64)mChainStatus, (UINT32)mChainPath);
   DrawText (48, Y, Buf, UI_WARN, UI_BG, 2);
 }
 
