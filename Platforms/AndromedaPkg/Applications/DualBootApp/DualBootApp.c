@@ -29,6 +29,7 @@
 #include <Protocol/BlockIo.h>
 #include <Protocol/PartitionInfo.h>
 #include <Protocol/HiiFont.h>
+#include <Protocol/DevicePath.h>
 
 #define UI_BG       0x000B0D10
 #define UI_CARD     0x00151A21
@@ -273,7 +274,8 @@ OpenEspRoot (VOID)
     Status = gBS->HandleProtocol (Handles[i], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs);
     if (EFI_ERROR (Status)) continue;
     if (EFI_ERROR (Fs->OpenVolume (Fs, &Root))) continue;
-    /* 只要第一个可读卷即可；ESP 是唯一 FAT 卷 */
+    /* 记录该卷的设备路径，供 chainload 使用 */
+    gBS->HandleProtocol (Handles[i], &gEfiDevicePathProtocolGuid, (VOID **)&mEspDevPath);
     break;
   }
 
@@ -416,6 +418,7 @@ WriteImageToBoot (EFI_BLOCK_IO_PROTOCOL *Bio, CONST UINT8 *Image, UINTN Size)
 /* ------------------------------------------------------------------ */
 
 STATIC EFI_FILE_PROTOCOL *mRootForLog = NULL;
+STATIC EFI_DEVICE_PATH_PROTOCOL *mEspDevPath = NULL;
 
 STATIC VOID
 LogMsg (CONST CHAR16 *Msg)
@@ -454,20 +457,23 @@ LogMsg (CONST CHAR16 *Msg)
 /* ------------------------------------------------------------------ */
 
 STATIC EFI_STATUS
-ChainloadFile (EFI_HANDLE ImageHandle, EFI_FILE_PROTOCOL *Root, CONST CHAR16 *Path)
+ChainloadFile (EFI_HANDLE ImageHandle, CONST CHAR16 *Path)
 {
-  EFI_STATUS  Status;
-  UINT8      *Buf = NULL;
-  UINTN       Size = 0;
-  EFI_HANDLE  Child = NULL;
+  EFI_STATUS                Status;
+  EFI_DEVICE_PATH_PROTOCOL *DevPath;
+  EFI_HANDLE                Child = NULL;
 
-  Status = ReadWholeFile (Root, Path, &Buf, &Size);
-  if (EFI_ERROR (Status)) {
-    return Status;
+  if (mEspDevPath == NULL) {
+    return EFI_NOT_FOUND;
   }
 
-  Status = gBS->LoadImage (FALSE, ImageHandle, NULL, Buf, Size, &Child);
-  FreePool (Buf);
+  DevPath = FileDevicePath (mEspDevPath, (CHAR16 *)Path);
+  if (DevPath == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  Status = gBS->LoadImage (TRUE, ImageHandle, DevPath, NULL, 0, &Child);
+  FreePool (DevPath);
   if (EFI_ERROR (Status)) {
     return Status;
   }
@@ -478,7 +484,7 @@ ChainloadFile (EFI_HANDLE ImageHandle, EFI_FILE_PROTOCOL *Root, CONST CHAR16 *Pa
 }
 
 STATIC EFI_STATUS
-ChainloadWindows (EFI_HANDLE ImageHandle, EFI_FILE_PROTOCOL *Root)
+ChainloadWindows (EFI_HANDLE ImageHandle)
 {
   STATIC CONST CHAR16 *Paths[] = {
     L"\\EFI\\Microsoft\\Boot\\bootmgfw_orig.efi",
@@ -488,11 +494,10 @@ ChainloadWindows (EFI_HANDLE ImageHandle, EFI_FILE_PROTOCOL *Root)
   };
   UINTN i;
 
-  if (Root == NULL) {
-    return EFI_NOT_FOUND;
-  }
   for (i = 0; i < ARRAY_SIZE (Paths); i++) {
-    if (!EFI_ERROR (ChainloadFile (ImageHandle, Root, Paths[i]))) {
+    EFI_STATUS St = ChainloadFile (ImageHandle, Paths[i]);
+    LogMsg ((St == EFI_SUCCESS) ? L"CHAIN_OK" : L"CHAIN_FAIL");
+    if (!EFI_ERROR (St)) {
       return EFI_SUCCESS;
     }
   }
@@ -666,7 +671,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   if (Sel == SEL_WINDOWS) {
     LogMsg (L"CHAINLOAD");
     /* 若本程序被放在 Windows 引导位上（bootmgfw.efi），需要主动转发 */
-    Status = ChainloadWindows (ImageHandle, Root);
+    Status = ChainloadWindows (ImageHandle);
     if (EFI_ERROR (Status)) {
       FillRect (0, mHeight - 240, mWidth, 80, UI_BG);
       DrawString (48, mHeight - 210, L"\u627E\u4E0D\u5230 Windows \u5F15\u5BFC\uFF08bootmgfw_orig.efi\uFF09", UI_WARN, 20);
