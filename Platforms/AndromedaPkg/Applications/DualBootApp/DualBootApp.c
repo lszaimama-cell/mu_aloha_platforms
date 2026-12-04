@@ -412,6 +412,44 @@ WriteImageToBoot (EFI_BLOCK_IO_PROTOCOL *Bio, CONST UINT8 *Image, UINTN Size)
 }
 
 /* ------------------------------------------------------------------ */
+/* 调试日志（写到 ESP 的 \dualboot.log，TWRP 里可以读）                 */
+/* ------------------------------------------------------------------ */
+
+STATIC EFI_FILE_PROTOCOL *mRootForLog = NULL;
+
+STATIC VOID
+LogMsg (CONST CHAR16 *Msg)
+{
+  EFI_STATUS      Status;
+  EFI_FILE_PROTOCOL *F = NULL;
+  CHAR8           Ascii[128];
+  UINTN           i, Len = 0;
+  UINT64          Size = 0;
+  UINTN           Wrote;
+
+  if (mRootForLog == NULL) {
+    return;
+  }
+  Status = mRootForLog->Open (mRootForLog, &F, L"\\dualboot.log",
+             EFI_FILE_MODE_CREATE | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_READ, 0);
+  if (EFI_ERROR (Status)) {
+    return;
+  }
+  for (i = 0; Msg[i] != 0 && Len < sizeof (Ascii) - 2; i++) {
+    Ascii[Len++] = (Msg[i] < 128) ? (CHAR8)Msg[i] : '?';
+  }
+  Ascii[Len++] = '\n';
+
+  F->SetPosition (F, 0xFFFFFFFFFFFFFFFFULL);
+  Status = F->GetPosition (F, &Size);
+  F->SetPosition (F, Size);
+  Wrote = Len;
+  F->Write (F, &Wrote, Ascii);
+  F->Flush (F);
+  F->Close (F);
+}
+
+/* ------------------------------------------------------------------ */
 /* 转发启动（把自己当成 Windows 引导的“外壳”）                          */
 /* ------------------------------------------------------------------ */
 
@@ -551,24 +589,33 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   UINTN                    Remain = TIMEOUT_SEC;
   BOOLEAN                  Timeout = FALSE;
 
+  Root = OpenEspRoot ();
+  mRootForLog = Root;
+  LogMsg (L"START");
+
   Status = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mGop);
   if (EFI_ERROR (Status)) {
+    LogMsg (L"NO_GOP");
     return Status;
   }
   mWidth  = mGop->Mode->Info->HorizontalResolution;
   mHeight = mGop->Mode->Info->VerticalResolution;
+  LogMsg (L"GOP_OK");
+  FillRect (0, 0, mWidth, mHeight, 0x00CC0000);   /* 红屏：证明程序在跑 */
+  gBS->Stall (600000);
 
   if (!EFI_ERROR (gBS->LocateProtocol (&gEfiHiiFontProtocolGuid, NULL, (VOID **)&mFont))) {
     /* 字体可用，文字才画得出来 */
   }
   mBlt = AllocateZeroPool (sizeof (EFI_IMAGE_OUTPUT));
 
-  Root = OpenEspRoot ();
+  mRootForLog = Root;
   if (Root != NULL) {
     ReadWholeFile (Root, IMG_WIN, &WinIcon, &WinIconSize);
     ReadWholeFile (Root, IMG_AND, &AndIcon, &AndIconSize);
   }
 
+  LogMsg (L"ICONS_LOADED");
   Status = gBS->CreateEvent (EVT_TIMER, TPL_APPLICATION, NULL, NULL, &TimerEvent);
   if (EFI_ERROR (Status)) {
     return Status;
@@ -579,6 +626,9 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   WaitList[1] = TimerEvent;
 
   for (;;) {
+    if (Remain == TIMEOUT_SEC) {
+      LogMsg (L"UI_DRAW");
+    }
     DrawUi (Sel, Remain, WinIcon, WinIconSize, AndIcon, AndIconSize);
 
     UINTN Index = 0;
@@ -612,7 +662,9 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   gBS->SetTimer (TimerEvent, TimerCancel, 0);
   gBS->CloseEvent (TimerEvent);
 
+  LogMsg (L"SELECTED");
   if (Sel == SEL_WINDOWS) {
+    LogMsg (L"CHAINLOAD");
     /* 若本程序被放在 Windows 引导位上（bootmgfw.efi），需要主动转发 */
     Status = ChainloadWindows (ImageHandle, Root);
     if (EFI_ERROR (Status)) {
