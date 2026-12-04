@@ -1,5 +1,3 @@
-# 放到你 fork 的 .github/workflows/ 下
-# 作用：编 xiaomi-raphael 固件，并把 DualBootApp.efi 单独拿出来
 name: Build Raphael UEFI + DualBootApp
 
 on:
@@ -16,20 +14,26 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build firmware (含 DualBootApp)
+      - name: Build firmware
         run: |
           bash scripts/ci_setup.sh
           ./build_uefi.py -d xiaomi-raphael
 
       - name: 收集产物
         run: |
+          echo "=== Build 顶层 ==="; ls -la Build | head -20
+          echo "=== 目录结构 ==="; find Build -maxdepth 3 -type d | head -40
+          echo "=== 所有 efi（前 50） ==="; find Build -name '*.efi' | head -50
+          echo "=== DualBootApp 相关 ==="; find Build -iname '*dualboot*' | head -20
+          echo "=== ci_artifacts 目录 ==="; find Build -type d -name ci_artifacts | head
           mkdir -p out
-          find Build -name 'DualBootApp.efi' -exec cp {} out/ \;
-          find Build -path '*ci_artifacts*' -type f -exec cp {} out/ \; 2>/dev/null || true
-          ls -lh out
+          find Build -iname '*DualBootApp*.efi' -exec cp -v {} out/ \; || true
+          find Build -path '*ci_artifacts*' -type f -exec cp -v {} out/ \; || true
+          echo "=== out ==="; ls -lh out
+          echo "no-app-built" > out/_info.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: raphael-dualboot
           path: out/
-          if-no-files-found: warn
+          if-no-files-found: error
