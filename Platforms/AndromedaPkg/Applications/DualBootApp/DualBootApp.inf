@@ -38,4 +38,5 @@
   gEfiHiiFontProtocolGuid
 
 [Guids]
+  gEfiFileInfoGuid
   gEfiPartTypeSystemPartGuid
