@@ -19,20 +19,22 @@ jobs:
 
       - name: Build firmware
         run: |
-          mkdir -p out
-          bash scripts/ci_setup.sh || echo "setup rc=$?" > out/setup.txt
+          bash scripts/ci_setup.sh
           set +e
-          ./build_uefi.py -d xiaomi-raphael > out/build.log 2>&1
-          echo "rc=$?" > out/build.rc
-          grep -a "error:" out/build.log | head -40 > out/errors.txt
-          tail -40 out/build.log > out/tail.txt
-          find Build -iname 'DualBootApp.efi' -exec cp -v {} out/ \;
-          echo "## ci_artifacts:"; find Build -path '*ci_artifacts*' -type f | head
-          find Build -path '*ci_artifacts*' -type f -exec cp -v {} out/ \;
-          ls -lh out
+          ./build_uefi.py -d xiaomi-raphael > /tmp/build.log 2>&1
+          echo "rc=$?" > /tmp/build.rc
+          grep -a "error:" /tmp/build.log | head -30 > /tmp/errors.txt
+
+      - name: 只收 efi
+        run: |
+          mkdir -p out
+          find Build -iname 'DualBootApp.efi' -exec cp {} out/ \;
+          cp /tmp/build.rc out/ 2>/dev/null
+          cp /tmp/errors.txt out/ 2>/dev/null
+          ls -l out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: raphael-dualboot
+          name: dualboot-efi
           path: out/
           if-no-files-found: error
