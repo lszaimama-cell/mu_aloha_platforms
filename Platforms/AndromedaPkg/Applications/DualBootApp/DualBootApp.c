@@ -707,6 +707,11 @@ ChainloadWindows (EFI_HANDLE ImageHandle)
     mChainStat[i] = (EFI_STATUS)-1;
     St = ChainloadFile (ImageHandle, Paths[i]);
     mChainStat[i] = St;
+    {
+      CHAR16 Lb[64];
+      UnicodeSPrint (Lb, sizeof (Lb), L"PATH%d=0x%lx", (UINT32)(i + 1), (UINT64)St);
+      LogMsg (Lb);
+    }
     LogMsg ((St == EFI_SUCCESS) ? L"CHAIN_OK" : L"CHAIN_FAIL");
     if (!EFI_ERROR (St)) {
       return EFI_SUCCESS;
@@ -1076,6 +1081,13 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   gBS->SetTimer (TimerEvent, TimerCancel, 0);
   gBS->CloseEvent (TimerEvent);
 
+  {
+    CHAR16 Lb[80];
+    UnicodeSPrint (Lb, sizeof (Lb), L"SEL=%d SFS=%d ESP=%d DP=%d TP=%d",
+                   (UINT32)Sel, (UINT32)mSfsCount, (UINT32)(mEspOk?1:0),
+                   (UINT32)(mEspDevPath!=NULL?1:0), (UINT32)(mAbsPtr!=NULL?1:0));
+    LogMsg (Lb);
+  }
   LogMsg (L"SELECTED");
   StageColor (0x0000CC00);        /* 4 绿：进入选择结果 */
   if (Sel == SEL_ADVANCED) {
