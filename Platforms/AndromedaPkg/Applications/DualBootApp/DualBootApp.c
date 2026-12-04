@@ -55,7 +55,8 @@
 #define TIMEOUT_SEC  10
 #define MAX_IMG_SIZE (160u * 1024u * 1024u)
 
-typedef enum { SEL_WINDOWS = 0, SEL_ANDROID = 1 } SELECTION;
+typedef enum { SEL_WINDOWS = 0, SEL_ANDROID = 1, SEL_ADVANCED = 2 } SELECTION;
+typedef enum { ADV_RECOVERY = 0, ADV_FASTBOOT = 1, ADV_REBOOT = 2, ADV_BACK = 3 } ADVITEM;
 
 STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *mGop      = NULL;
 STATIC EFI_DEVICE_PATH_PROTOCOL     *mEspDevPath = NULL;
@@ -493,6 +494,44 @@ FindPartitionByName (CONST CHAR16 *Name)
   return Bio;
 }
 
+/* 往 misc 分区写 ABL 命令，让下次启动进 recovery / fastboot */
+STATIC EFI_STATUS
+WriteMiscCommand (CONST CHAR8 *Cmd)
+{
+  EFI_BLOCK_IO_PROTOCOL *Bio;
+  UINTN                  BlockSize, i;
+  UINT8                 *Buf;
+  EFI_STATUS             Status;
+
+  Bio = FindPartitionByName (L"misc");
+  if (Bio == NULL || Bio->Media == NULL || !Bio->Media->MediaPresent) {
+    return EFI_NOT_FOUND;
+  }
+  BlockSize = Bio->Media->BlockSize;
+  Buf = AllocatePool (BlockSize);
+  if (Buf == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+  Status = Bio->ReadBlocks (Bio, Bio->Media->MediaId, 0, BlockSize, Buf);
+  if (EFI_ERROR (Status)) {
+    FreePool (Buf);
+    return Status;
+  }
+  /* bootloader_message.command[32] 在偏移 0 */
+  for (i = 0; i < 32; i++) {
+    Buf[i] = 0;
+  }
+  for (i = 0; Cmd[i] != 0 && i < 31; i++) {
+    Buf[i] = (UINT8)Cmd[i];
+  }
+  Status = Bio->WriteBlocks (Bio, Bio->Media->MediaId, 0, BlockSize, Buf);
+  if (!EFI_ERROR (Status)) {
+    Bio->FlushBlocks (Bio);
+  }
+  FreePool (Buf);
+  return Status;
+}
+
 STATIC EFI_STATUS
 WriteImageToBoot (EFI_BLOCK_IO_PROTOCOL *Bio, CONST UINT8 *Image, UINTN Size)
 {
@@ -703,14 +742,57 @@ DrawDiag (VOID)
   DrawText (48, Y, Buf, UI_WARN, UI_BG, 2);
 }
 
+STATIC CONST CHAR16 *mAdvName = L"ADVANCED OPTIONS";
+STATIC CONST CHAR16 *mAdvTitle = L"ADVANCED OPTIONS";
+STATIC CONST CHAR16 *mAdvItems[] = { L"RECOVERY", L"FASTBOOT", L"REBOOT SYSTEM", L"BACK" };
+STATIC CONST CHAR16 *mAdvDesc[]  = { L"BOOT TWRP", L"BOOT BOOTLOADER", L"RESTART NOW", L"RETURN" };
+
+STATIC VOID
+DrawPill (UINTN X, UINTN Y, UINTN W, UINTN H, BOOLEAN Selected, CONST CHAR16 *Text)
+{
+  UINT32 Bg = Selected ? UI_CARD_SEL : UI_CARD;
+  FillRect (X, Y, W, H, Bg);
+  StrokeRect (X, Y, W, H, Selected ? 3 : 2, Selected ? UI_ACCENT : UI_LINE);
+  DrawText (X + (W - DbStrLen (Text) * 6 * 2) / 2, Y + (H - 14) / 2,
+            Text, Selected ? UI_ACCENT : UI_DIM, Bg, 2);
+}
+
+STATIC VOID
+DrawAdvanced (UINTN Sel)
+{
+  UINTN CardW = mWidth - 96;
+  UINTN CardH = 130;
+  UINTN Left  = 48;
+  UINTN Top   = 260;
+  UINTN i;
+
+  FillRect (0, 0, mWidth, mHeight, UI_BG);
+  DrawDiag ();
+  DrawText (Left, 120, mAdvTitle, UI_TEXT, UI_BG, 4);
+  DrawText (Left, 180, L"VOL+/- SELECT   POWER = OK", UI_DIM, UI_BG, 2);
+
+  for (i = 0; i < 4; i++) {
+    UINTN Y = Top + i * (CardH + 24);
+    UINT32 Bg = (Sel == i) ? UI_CARD_SEL : UI_CARD;
+    FillRect (Left, Y, CardW, CardH, Bg);
+    StrokeRect (Left, Y, CardW, CardH, (Sel == i) ? 3 : 2, (Sel == i) ? UI_ACCENT : UI_LINE);
+    DrawText (Left + 40, Y + 30, mAdvItems[i], (Sel == i) ? UI_ACCENT : UI_TEXT, Bg, 3);
+    DrawText (Left + 40, Y + 80, mAdvDesc[i], UI_DIM, Bg, 2);
+  }
+}
+
 STATIC VOID
 DrawUi (SELECTION Sel, UINTN RemainSec, CONST UINT8 *WinIcon, UINTN WinIconSize,
         CONST UINT8 *AndIcon, UINTN AndIconSize)
 {
   UINTN CardW = mWidth - 96;
-  UINTN CardH = 200;
+  UINTN CardH = 190;
   UINTN Left  = 48;
-  UINTN Top   = (mHeight - CardH * 2 - 40) / 2;
+  UINTN Top   = 260;
+  UINTN PillW = CardW / 2;
+  UINTN PillH = 76;
+  UINTN PillX = Left + (CardW - PillW) / 2;
+  UINTN PillY = Top + CardH * 2 + 24 * 2;
   CHAR16 Buf[96];
 
   FillRect (0, 0, mWidth, mHeight, UI_BG);
@@ -721,8 +803,9 @@ DrawUi (SELECTION Sel, UINTN RemainSec, CONST UINT8 *WinIcon, UINTN WinIconSize,
 
   DrawCard (Left, Top,                    CardW, CardH, Sel == SEL_WINDOWS,
             WinIcon, WinIconSize, mWinName, mWinDesc);
-  DrawCard (Left, Top + CardH + 40,       CardW, CardH, Sel == SEL_ANDROID,
+  DrawCard (Left, Top + CardH + 24,       CardW, CardH, Sel == SEL_ANDROID,
             AndIcon, AndIconSize, mAndName, mAndDesc);
+  DrawPill (PillX, PillY, PillW, PillH, Sel == SEL_ADVANCED, mAdvName);
 
   DrawText (Left, mHeight - 190, mHint, UI_DIM, UI_BG, 2);
   UnicodeSPrint (Buf, sizeof (Buf), L"%d SEC -> ANDROID", (UINT32)RemainSec);
@@ -812,38 +895,86 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   WaitList[0] = gST->ConIn->WaitForKey;
   WaitList[1] = TimerEvent;
 
+  /* ---- 主菜单 ---- */
   for (;;) {
-    if (Remain == TIMEOUT_SEC) {
-      LogMsg (L"UI_DRAW");
-    }
     DrawUi (Sel, Remain, WinIcon, WinIconSize, AndIcon, AndIconSize);
 
-    UINTN Index = 0;
-    Status = gBS->WaitForEvent (2, WaitList, &Index);
+    {
+      UINTN Index = 0;
+      Status = gBS->WaitForEvent (2, WaitList, &Index);
+      if (Index == 1) {
+        if (Remain > 0) {
+          Remain--;
+          continue;
+        }
+        Timeout = TRUE;
+        break;
+      }
+    }
 
-    if (Index == 1) {                    /* 计时器 */
-      if (Remain > 0) {
-        Remain--;
+    {
+      EFI_INPUT_KEY Key;
+      if (EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
         continue;
       }
-      Timeout = TRUE;
-      break;                             /* 超时 -> 按 Sel 处理 */
+      if (Key.ScanCode == 0x01 || Key.UnicodeChar == L'1') {
+        Sel = (Sel == SEL_WINDOWS) ? SEL_ADVANCED : (SELECTION)(Sel - 1);
+        Remain = TIMEOUT_SEC;
+      } else if (Key.ScanCode == 0x02 || Key.UnicodeChar == L'2') {
+        Sel = (Sel == SEL_ADVANCED) ? SEL_WINDOWS : (SELECTION)(Sel + 1);
+        Remain = TIMEOUT_SEC;
+      } else if (Key.UnicodeChar == 0x0D) {
+        break;
+      } else if (Key.UnicodeChar == 0x1B) {
+        Sel = SEL_WINDOWS;
+        break;
+      }
     }
+  }
 
-    EFI_INPUT_KEY Key;
-    if (EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
-      continue;
-    }
+  /* ---- 高级选项子菜单（进入即停止倒计时）---- */
+  if (Sel == SEL_ADVANCED) {
+    UINTN ASel = 0;
+    BOOLEAN Done = FALSE;
+    gBS->SetTimer (TimerEvent, TimerCancel, 0);
 
-    if (Key.ScanCode == 0x01 || Key.UnicodeChar == L'1') {        /* UP */
-      Sel = SEL_WINDOWS; Remain = TIMEOUT_SEC;
-    } else if (Key.ScanCode == 0x02 || Key.UnicodeChar == L'2') { /* DOWN */
-      Sel = SEL_ANDROID; Remain = TIMEOUT_SEC;
-    } else if (Key.UnicodeChar == 0x0D) {                          /* ENTER */
-      break;
-    } else if (Key.UnicodeChar == 0x1B) {                          /* ESC -> Windows */
-      Sel = SEL_WINDOWS; break;
+    while (!Done) {
+      EFI_INPUT_KEY Key;
+      DrawAdvanced (ASel);
+      if (EFI_ERROR (gST->ConIn->WaitKey (gST->ConIn->WaitForKey))) {
+        continue;
+      }
+      if (EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
+        continue;
+      }
+      if (Key.ScanCode == 0x01 || Key.UnicodeChar == L'1') {
+        ASel = (ASel == 0) ? 3 : ASel - 1;
+      } else if (Key.ScanCode == 0x02 || Key.UnicodeChar == L'2') {
+        ASel = (ASel + 1) % 4;
+      } else if (Key.UnicodeChar == 0x1B) {
+        Done = TRUE;
+        Sel = SEL_WINDOWS;
+      } else if (Key.UnicodeChar == 0x0D) {
+        switch (ASel) {
+          case ADV_RECOVERY:
+            WriteMiscCommand ("boot-recovery");
+            gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+            break;
+          case ADV_FASTBOOT:
+            WriteMiscCommand ("boot-fastboot");
+            gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+            break;
+          case ADV_REBOOT:
+            gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+            break;
+          default:
+            Done = TRUE;
+            Sel = SEL_WINDOWS;
+            break;
+        }
+      }
     }
+    gBS->SetTimer (TimerEvent, TimerPeriodic, 10000000ULL);
   }
 
   gBS->SetTimer (TimerEvent, TimerCancel, 0);
@@ -851,6 +982,10 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 
   LogMsg (L"SELECTED");
   StageColor (0x0000CC00);        /* 4 绿：进入选择结果 */
+  if (Sel == SEL_ADVANCED) {
+    return EFI_SUCCESS;   /* 子菜单已处理（BACK） */
+  }
+
   if (Sel == SEL_WINDOWS) {
     LogMsg (L"CHAINLOAD");
     StageColor (0x000000CC);      /* 5 蓝：开始转发 Windows */
