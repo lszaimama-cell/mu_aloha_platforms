@@ -61,6 +61,7 @@ STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *mGop      = NULL;
 STATIC EFI_DEVICE_PATH_PROTOCOL     *mEspDevPath = NULL;
 STATIC UINTN                         mSfsCount   = 0;
 STATIC BOOLEAN                       mEspOk      = FALSE;
+STATIC EFI_HANDLE                    mOwnDevHandle = NULL;
 STATIC EFI_FILE_PROTOCOL            *mRootForLog = NULL;
 STATIC EFI_HII_FONT_PROTOCOL        *mFont     = NULL;
 STATIC UINTN                         mWidth    = 0;
@@ -320,6 +321,7 @@ GetOwnDevicePath (EFI_HANDLE ImageHandle)
   if (EFI_ERROR (Status) || Li == NULL || Li->DeviceHandle == NULL) {
     return NULL;
   }
+  mOwnDevHandle = Li->DeviceHandle;
   Status = gBS->HandleProtocol (Li->DeviceHandle, &gEfiDevicePathProtocolGuid, (VOID **)&Dp);
   if (EFI_ERROR (Status)) {
     return NULL;
@@ -344,34 +346,77 @@ ConnectAll (VOID)
   FreePool (Handles);
 }
 
+STATIC BOOLEAN
+FileExists (EFI_FILE_PROTOCOL *Root, CONST CHAR16 *Path)
+{
+  EFI_FILE_PROTOCOL *F = NULL;
+  if (Root == NULL || Path == NULL) {
+    return FALSE;
+  }
+  if (EFI_ERROR (Root->Open (Root, &F, (CHAR16 *)Path, EFI_FILE_MODE_READ, 0))) {
+    return FALSE;
+  }
+  F->Close (F);
+  return TRUE;
+}
+
 STATIC EFI_FILE_PROTOCOL *
 OpenEspRoot (VOID)
 {
-  EFI_STATUS                     Status;
-  EFI_HANDLE                    *Handles = NULL;
-  UINTN                          Count = 0, i;
+  EFI_STATUS                      Status;
+  EFI_HANDLE                     *Handles = NULL;
+  UINTN                           Count = 0, i;
   EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;
-  EFI_FILE_PROTOCOL             *Root = NULL;
+  EFI_FILE_PROTOCOL              *Root = NULL;
+  EFI_FILE_PROTOCOL              *FirstRoot = NULL;
 
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid,
                                     NULL, &Count, &Handles);
   if (EFI_ERROR (Status)) {
     return NULL;
   }
-
   mSfsCount = Count;
+
   for (i = 0; i < Count; i++) {
-    Status = gBS->HandleProtocol (Handles[i], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs);
-    if (EFI_ERROR (Status)) continue;
-    if (EFI_ERROR (Fs->OpenVolume (Fs, &Root))) continue;
-    /* 记录该卷的设备路径，供 chainload 使用 */
-    if (mEspDevPath == NULL) {
-      gBS->HandleProtocol (Handles[i], &gEfiDevicePathProtocolGuid, (VOID **)&mEspDevPath);
+    EFI_FILE_PROTOCOL *R = NULL;
+
+    if (EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs))) {
+      continue;
     }
-    break;
+    if (EFI_ERROR (Fs->OpenVolume (Fs, &R)) || R == NULL) {
+      continue;
+    }
+
+    /* 优先：就是加载我们的那个卷 */
+    if (mOwnDevHandle != NULL && Handles[i] == mOwnDevHandle) {
+      if (mEspDevPath == NULL) {
+        gBS->HandleProtocol (Handles[i], &gEfiDevicePathProtocolGuid, (VOID **)&mEspDevPath);
+      }
+      Root = R;
+      break;
+    }
+
+    /* 其次：含我们需要的文件 */
+    if (FileExists (R, L"\\android\\boot.img") ||
+        FileExists (R, L"\\EFI\\Microsoft\\Boot\\bootmgfw_orig.efi") ||
+        FileExists (R, L"\\EFI\\DualBoot\\DualBootApp.efi")) {
+      if (mEspDevPath == NULL) {
+        gBS->HandleProtocol (Handles[i], &gEfiDevicePathProtocolGuid, (VOID **)&mEspDevPath);
+      }
+      Root = R;
+      break;
+    }
+
+    if (FirstRoot == NULL) {
+      FirstRoot = R;
+    }
   }
 
   FreePool (Handles);
+
+  if (Root == NULL) {
+    Root = FirstRoot;
+  }
   return Root;
 }
 
