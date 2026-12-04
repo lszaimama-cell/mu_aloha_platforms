@@ -1,0 +1,35 @@
+# 放到你 fork 的 .github/workflows/ 下
+# 作用：编 xiaomi-raphael 固件，并把 DualBootApp.efi 单独拿出来
+name: Build Raphael UEFI + DualBootApp
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Platforms/AndromedaPkg/Applications/DualBootApp/**'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build firmware (含 DualBootApp)
+        run: |
+          bash scripts/ci_setup.sh
+          ./build_uefi.py -d xiaomi-raphael
+
+      - name: 收集产物
+        run: |
+          mkdir -p out
+          find Build -name 'DualBootApp.efi' -exec cp {} out/ \;
+          find Build -path '*ci_artifacts*' -type f -exec cp {} out/ \; 2>/dev/null || true
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raphael-dualboot
+          path: out/
+          if-no-files-found: warn
