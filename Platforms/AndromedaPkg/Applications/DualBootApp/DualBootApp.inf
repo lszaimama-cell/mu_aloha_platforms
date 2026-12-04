@@ -29,6 +29,7 @@
   MemoryAllocationLib
   DebugLib
   PrintLib
+  DevicePathLib
 
 [Protocols]
   gEfiGraphicsOutputProtocolGuid
