@@ -37,6 +37,7 @@
   gEfiBlockIoProtocolGuid
   gEfiPartitionInfoProtocolGuid
   gEfiHiiFontProtocolGuid
+  gEfiDevicePathProtocolGuid
 
 [Guids]
   gEfiFileInfoGuid
