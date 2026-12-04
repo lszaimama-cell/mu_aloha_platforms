@@ -53,6 +53,8 @@ STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *mGop      = NULL;
 STATIC EFI_HII_FONT_PROTOCOL        *mFont     = NULL;
 STATIC UINTN                         mWidth    = 0;
 STATIC UINTN                         mHeight   = 0;
+STATIC EFI_IMAGE_OUTPUT             *mBlt      = NULL;
+STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL mFgPixel, mBgPixel;
 
 STATIC CONST CHAR16 *mTitle   = L"K20 Pro  Dual Boot";
 STATIC CONST CHAR16 *mSub     = L"\u8BF7\u9009\u62E9\u8981\u542F\u52A8\u7684\u7CFB\u7EDF";
@@ -69,10 +71,15 @@ STATIC CONST CHAR16 *mYesNo   = L"VOL+ = \u786E\u8BA4    VOL- = \u53D6\u6D88";
 /* 基础绘图                                                            */
 /* ------------------------------------------------------------------ */
 
-STATIC UINT32
-ToPixel (UINT32 Rgb)
+STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL
+MakePixel (UINT32 Rgb)
 {
-  return Rgb;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL P;
+  P.Blue     = (UINT8)( Rgb        & 0xFF);
+  P.Green    = (UINT8)((Rgb >> 8)  & 0xFF);
+  P.Red      = (UINT8)((Rgb >> 16) & 0xFF);
+  P.Reserved = 0;
+  return P;
 }
 
 STATIC EFI_STATUS
@@ -129,40 +136,43 @@ STATIC UINTN
 DrawString (UINTN X, UINTN Y, CONST CHAR16 *Str, UINT32 Rgb, UINTN Size)
 {
   EFI_STATUS           Status;
-  EFI_IMAGE_OUTPUT     Blt;
+  EFI_FONT_DISPLAY_INFO FontInfo;
   EFI_HII_ROW_INFO    *RowInfo = NULL;
   UINTN                RowCount = 0;
-  EFI_FONT_DISPLAY_INFO FontInfo;
+  EFI_IMAGE_OUTPUT    *Blt;
 
-  if (mFont == NULL || Str == NULL) {
+  if (mFont == NULL || Str == NULL || mBlt == NULL) {
     return 0;
   }
 
-  ZeroMem (&Blt, sizeof (Blt));
-  Blt.Width  = (UINT16)mWidth;
-  Blt.Height = (UINT16)mHeight;
-  Blt.Image.Screen = mGop;
+  mFgPixel = MakePixel (Rgb);
+  mBgPixel = MakePixel (UI_BG);
 
   ZeroMem (&FontInfo, sizeof (FontInfo));
-  FontInfo.ForegroundColor.ForegroundColor = Rgb;
-  FontInfo.BackgroundColor.BackgroundColor = UI_BG;
-  FontInfo.FontInfoMask = EFI_FONT_DISPLAY_INFO_FOREGROUND_COLOR |
-                          EFI_FONT_DISPLAY_INFO_BACKGROUND_COLOR;
+  FontInfo.FontInfo.FontInfoMask = 0;
+  FontInfo.FontInfo.FontSize     = (UINT16)(Size ? Size : 16);
+  FontInfo.ForegroundColor       = mFgPixel;
+  FontInfo.BackgroundColor       = mBgPixel;
+
+  Blt = mBlt;
+  Blt->Width        = (UINT16)mWidth;
+  Blt->Height       = (UINT16)mHeight;
+  Blt->Image.Screen = mGop;
 
   Status = mFont->StringToImage (
-    mFont, EFI_HII_IGNORE_IF_NO_GLYPH | EFI_HII_OUT_FLAG_CLIP |
-    EFI_HII_OUT_FLAG_CLIP_CLEAN_X, Str, &FontInfo, &Blt,
-    X, Y, &RowInfo, &RowCount, sizeof (EFI_HII_ROW_INFO)
-    );
-  if (EFI_ERROR (Status)) {
-    if (RowInfo != NULL) {
-      FreePool (RowInfo);
-    }
-    return 0;
-  }
+             mFont,
+             EFI_HII_IGNORE_IF_NO_GLYPH | EFI_HII_OUT_FLAG_CLIP | EFI_HII_OUT_FLAG_CLIP_CLEAN_X,
+             (CHAR16 *)Str,
+             &FontInfo,
+             &Blt,
+             X, Y,
+             &RowInfo, &RowCount, NULL
+             );
+
   if (RowInfo != NULL) {
     FreePool (RowInfo);
   }
+  (VOID)Status;
   return 0;
 }
 
@@ -343,7 +353,7 @@ STATIC EFI_STATUS
 WriteImageToBoot (EFI_BLOCK_IO_PROTOCOL *Bio, CONST UINT8 *Image, UINTN Size)
 {
   EFI_STATUS Status;
-  UINTN      BlockSize, Chunk, Offset, Blocks;
+  UINTN      BlockSize, Chunk, Offset;
   UINT8     *Tmp;
   UINT64     Capacity;
 
@@ -448,7 +458,6 @@ DrawUi (SELECTION Sel, UINTN RemainSec, CONST UINT8 *WinIcon, UINTN WinIconSize,
 STATIC BOOLEAN
 ConfirmSwitch (VOID)
 {
-  CHAR16 Buf[16];
   UINTN  Left = mWidth / 2 - 300;
   UINTN  Top  = mHeight / 2 - 140;
 
@@ -469,7 +478,6 @@ ConfirmSwitch (VOID)
     }
     gBS->Stall (20000);
   }
-  UnicodeSPrint (Buf, sizeof (Buf), L"");
   return FALSE;
 }
 
@@ -500,6 +508,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   if (!EFI_ERROR (gBS->LocateProtocol (&gEfiHiiFontProtocolGuid, NULL, (VOID **)&mFont))) {
     /* 字体可用，文字才画得出来 */
   }
+  mBlt = AllocateZeroPool (sizeof (EFI_IMAGE_OUTPUT));
 
   Root = OpenEspRoot ();
   if (Root != NULL) {
