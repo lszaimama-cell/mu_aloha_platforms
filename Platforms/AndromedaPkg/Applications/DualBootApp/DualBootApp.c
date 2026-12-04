@@ -395,8 +395,9 @@ OpenEspRoot (VOID)
 
     /* 优先：就是加载我们的那个卷 */
     if (mOwnDevHandle != NULL && Handles[i] == mOwnDevHandle) {
-      if (mEspDevPath == NULL) {
-        gBS->HandleProtocol (Handles[i], &gEfiDevicePathProtocolGuid, (VOID **)&mEspDevPath);
+      EFI_DEVICE_PATH_PROTOCOL *Dp = NULL;
+      if (!EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiDevicePathProtocolGuid, (VOID **)&Dp)) && Dp != NULL) {
+        mEspDevPath = Dp;      /* 以实际选中的卷为准 */
       }
       Root = R;
       break;
@@ -1084,9 +1085,13 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
     /* 若本程序被放在 Windows 引导位上（bootmgfw.efi），需要主动转发 */
     Status = ChainloadWindows (ImageHandle);
     if (EFI_ERROR (Status)) {
-      FillRect (0, mHeight - 240, mWidth, 80, UI_BG);
-      DrawText (48, mHeight - 210, L"NO WINDOWS BOOT FILE", UI_WARN, UI_BG, 3);
-      gBS->Stall (5000000);
+      CHAR16 Msg[64];
+      FillRect (0, mHeight - 320, mWidth, 200, UI_BG);
+      DrawText (48, mHeight - 300, L"WINDOWS CHAINLOAD FAILED", UI_WARN, UI_BG, 3);
+      UnicodeSPrint (Msg, sizeof (Msg), L"STATUS = 0x%lx   PATH = %d",
+                     (UINT64)mChainStatus, (UINT32)mChainPath);
+      DrawText (48, mHeight - 240, Msg, UI_TEXT, UI_BG, 3);
+      gBS->Stall (8000000);
     }
     return EFI_SUCCESS;
   }
