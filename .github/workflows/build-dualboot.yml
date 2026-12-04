@@ -30,7 +30,14 @@ jobs:
           find Build -iname '*DualBootApp*.efi' -exec cp -v {} out/ \; || true
           find Build -path '*ci_artifacts*' -type f -exec cp -v {} out/ \; || true
           echo "=== out ==="; ls -lh out
-          echo "no-app-built" > out/_info.txt
+          {
+            echo "## Build 顶层"; ls -la Build | head -20
+            echo; echo "## 目录"; find Build -maxdepth 3 -type d | head -60
+            echo; echo "## efi"; find Build -name '*.efi' | head -60
+            echo; echo "## dualboot"; find Build -iname '*dualboot*' | head -30
+            echo; echo "## ci_artifacts"; find Build -type d -name ci_artifacts | head
+            echo; echo "## 全部文件样例"; find Build -type f | head -40
+          } > out/diag.txt
 
       - uses: actions/upload-artifact@v4
         with:
