@@ -647,9 +647,41 @@ ChainloadFile (EFI_HANDLE ImageHandle, CONST CHAR16 *Path)
     return EFI_NOT_FOUND;
   }
 
+  /* 记录卷设备路径的节点结构，便于排查 */
+  {
+    EFI_DEVICE_PATH_PROTOCOL *N = mEspDevPath;
+    UINTN Idx = 0;
+    while (N != NULL && Idx < 6) {
+      CHAR16 Lb[48];
+      UINTN  Len = (N->Length[0] | (N->Length[1] << 8));
+      UnicodeSPrint (Lb, sizeof (Lb), L"VN%d t=%d s=%d l=%d",
+                     (UINT32)Idx, (UINT32)N->Type, (UINT32)N->SubType, (UINT32)Len);
+      LogMsg (Lb);
+      if (N->Type == 0x7F) break;
+      if (Len < 4) break;
+      N = (EFI_DEVICE_PATH_PROTOCOL *)((UINT8 *)N + Len);
+      Idx++;
+    }
+  }
+
   DevPath = FileDevicePath (mEspDevPath, (CHAR16 *)Path);
   if (DevPath == NULL) {
     return EFI_OUT_OF_RESOURCES;
+  }
+  {
+    EFI_DEVICE_PATH_PROTOCOL *N = DevPath;
+    UINTN Idx = 0;
+    while (N != NULL && Idx < 8) {
+      CHAR16 Lb[48];
+      UINTN  Len = (N->Length[0] | (N->Length[1] << 8));
+      UnicodeSPrint (Lb, sizeof (Lb), L"FN%d t=%d s=%d l=%d",
+                     (UINT32)Idx, (UINT32)N->Type, (UINT32)N->SubType, (UINT32)Len);
+      LogMsg (Lb);
+      if (N->Type == 0x7F) break;
+      if (Len < 4) break;
+      N = (EFI_DEVICE_PATH_PROTOCOL *)((UINT8 *)N + Len);
+      Idx++;
+    }
   }
 
   /* 方式 1：让固件自己去读文件并加载（带设备路径） */
@@ -680,6 +712,28 @@ ChainloadFile (EFI_HANDLE ImageHandle, CONST CHAR16 *Path)
         mChainStatus = Status;
       }
       FreePool (Buf);
+      if (!EFI_ERROR (Status)) {
+        return EFI_SUCCESS;
+      }
+    }
+  }
+
+  /* 方式 3：纯内存加载，不带设备路径（最后兜底） */
+  {
+    UINT8 *Buf3 = NULL;
+    UINTN  Size3 = 0;
+    if (!EFI_ERROR (ReadWholeFile (mRootForLog, Path, &Buf3, &Size3))) {
+      Status = gBS->LoadImage (FALSE, ImageHandle, NULL, Buf3, Size3, &Child);
+      if (!EFI_ERROR (Status)) {
+        LogMsg (L"MEM_LOAD_OK");
+        Status = gBS->StartImage (Child, NULL, NULL);
+        mChainStatus = Status;
+        gBS->UnloadImage (Child);
+      } else {
+        mChainStatus = Status;
+        LogMsg (L"MEM_LOAD_FAIL");
+      }
+      FreePool (Buf3);
       if (!EFI_ERROR (Status)) {
         return EFI_SUCCESS;
       }
