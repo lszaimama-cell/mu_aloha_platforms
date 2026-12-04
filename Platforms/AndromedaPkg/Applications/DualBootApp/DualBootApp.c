@@ -940,7 +940,10 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
     mWaitCount = WCount;
   }
 
-  /* ---- 主菜单 ---- */
+  /* ---- 主菜单（BACK 会回到这里）---- */
+  BOOLEAN ShowMenu = TRUE;
+  while (ShowMenu) {
+  ShowMenu = FALSE;
   for (;;) {
     UINTN Index = 0;
 
@@ -1024,7 +1027,8 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
         ASel = (ASel + 1) % 4;
       } else if (Key.UnicodeChar == 0x1B) {
         Done = TRUE;
-        Sel = SEL_WINDOWS;
+        ShowMenu = TRUE;
+        Remain = TIMEOUT_SEC;
       } else if (Key.UnicodeChar == 0x0D) {
         switch (ASel) {
           case ADV_RECOVERY:
@@ -1040,13 +1044,19 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
             break;
           default:
             Done = TRUE;
-            Sel = SEL_WINDOWS;
+            ShowMenu = TRUE;
+            Remain = TIMEOUT_SEC;
             break;
         }
       }
     }
     gBS->SetTimer (TimerEvent, TimerPeriodic, 10000000ULL);
+    if (ShowMenu) {
+      Sel = SEL_WINDOWS;
+      continue;
+    }
   }
+  }  /* while (ShowMenu) */
 
   gBS->SetTimer (TimerEvent, TimerCancel, 0);
   gBS->CloseEvent (TimerEvent);
