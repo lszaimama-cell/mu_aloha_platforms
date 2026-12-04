@@ -308,6 +308,24 @@ BlitBmp (CONST UINT8 *Data, UINTN Size, UINTN DstX, UINTN DstY, UINTN MaxW, UINT
 /* 文件系统                                                            */
 /* ------------------------------------------------------------------ */
 
+STATIC EFI_DEVICE_PATH_PROTOCOL *
+GetOwnDevicePath (EFI_HANDLE ImageHandle)
+{
+  EFI_STATUS                 Status;
+  EFI_LOADED_IMAGE_PROTOCOL *Li = NULL;
+  EFI_DEVICE_PATH_PROTOCOL  *Dp = NULL;
+
+  Status = gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Li);
+  if (EFI_ERROR (Status) || Li == NULL || Li->DeviceHandle == NULL) {
+    return NULL;
+  }
+  Status = gBS->HandleProtocol (Li->DeviceHandle, &gEfiDevicePathProtocolGuid, (VOID **)&Dp);
+  if (EFI_ERROR (Status)) {
+    return NULL;
+  }
+  return Dp;
+}
+
 STATIC VOID
 ConnectAll (VOID)
 {
@@ -346,7 +364,9 @@ OpenEspRoot (VOID)
     if (EFI_ERROR (Status)) continue;
     if (EFI_ERROR (Fs->OpenVolume (Fs, &Root))) continue;
     /* 记录该卷的设备路径，供 chainload 使用 */
-    gBS->HandleProtocol (Handles[i], &gEfiDevicePathProtocolGuid, (VOID **)&mEspDevPath);
+    if (mEspDevPath == NULL) {
+      gBS->HandleProtocol (Handles[i], &gEfiDevicePathProtocolGuid, (VOID **)&mEspDevPath);
+    }
     break;
   }
 
@@ -599,7 +619,8 @@ DrawDiag (VOID)
   CHAR16 Buf[64];
   UINTN  Y = 60;
 
-  UnicodeSPrint (Buf, sizeof (Buf), L"SFS=%d ESP=%d", (UINT32)mSfsCount, (UINT32)(mEspOk ? 1 : 0));
+  UnicodeSPrint (Buf, sizeof (Buf), L"SFS=%d ESP=%d DP=%d",
+                 (UINT32)mSfsCount, (UINT32)(mEspOk ? 1 : 0), (UINT32)(mEspDevPath != NULL ? 1 : 0));
   DrawText (48, Y, Buf, UI_WARN, UI_BG, 2);
 }
 
@@ -673,6 +694,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   BOOLEAN                  Timeout = FALSE;
 
   ConnectAll ();
+  mEspDevPath = GetOwnDevicePath (ImageHandle);
   Root = OpenEspRoot ();
   mRootForLog = Root;
   mEspOk = (Root != NULL);
