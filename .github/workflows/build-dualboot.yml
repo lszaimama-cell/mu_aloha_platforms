@@ -19,21 +19,14 @@ jobs:
 
       - name: Build firmware
         run: |
-          bash scripts/ci_setup.sh
-          ./build_uefi.py -d xiaomi-raphael
-
-      - name: 收集产物
-        run: |
           mkdir -p out
-          {
-            echo "## DualBootApp 相关文件"
-            find Build -ipath '*DualBootApp*' | head -40
-            echo
-            echo "## BUILDLOG 里 DualBootApp 的报错"
-            grep -i -A6 "DualBootApp" Build/BUILDLOG_*.txt | head -120
-          } > out/diag.txt
+          bash scripts/ci_setup.sh || echo "setup rc=$?" > out/setup.txt
+          set +e
+          ./build_uefi.py -d xiaomi-raphael > out/build.log 2>&1
+          echo "rc=$?" > out/build.rc
+          grep -a "error:" out/build.log | head -40 > out/errors.txt
+          tail -40 out/build.log > out/tail.txt
           find Build -iname 'DualBootApp.efi' -exec cp -v {} out/ \;
-          find Build -path '*ci_artifacts*' -type f -exec cp -v {} out/ \; 2>/dev/null
           ls -lh out
 
       - uses: actions/upload-artifact@v4
