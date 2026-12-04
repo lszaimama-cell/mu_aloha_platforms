@@ -31,6 +31,7 @@
 #include <Protocol/PartitionInfo.h>
 #include <Protocol/HiiFont.h>
 #include <Protocol/DevicePath.h>
+#include <Protocol/LoadedImage.h>
 #include "font5x7.h"
 
 #define UI_BG       0x000B0D10
