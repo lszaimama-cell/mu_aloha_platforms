@@ -68,6 +68,7 @@ STATIC EFI_STATUS                    mChainStatus  = 0;
 STATIC EFI_ABSOLUTE_POINTER_PROTOCOL *mAbsPtr      = NULL;
 STATIC UINTN                         mWaitCount    = 2;
 STATIC UINTN                         mChainPath    = 0;
+STATIC EFI_STATUS                    mChainStat[4] = {0,0,0,0};
 STATIC EFI_FILE_PROTOCOL            *mRootForLog = NULL;
 STATIC EFI_HII_FONT_PROTOCOL        *mFont     = NULL;
 STATIC UINTN                         mWidth    = 0;
@@ -652,7 +653,7 @@ ChainloadFile (EFI_HANDLE ImageHandle, CONST CHAR16 *Path)
   }
 
   /* 方式 1：让固件自己去读文件并加载（带设备路径） */
-  Status = gBS->LoadImage (TRUE, ImageHandle, DevPath, NULL, 0, &Child);
+  Status = gBS->LoadImage (FALSE, ImageHandle, DevPath, NULL, 0, &Child);
   if (!EFI_ERROR (Status)) {
     Status = gBS->StartImage (Child, NULL, NULL);
     mChainStatus = Status;
@@ -703,7 +704,9 @@ ChainloadWindows (EFI_HANDLE ImageHandle)
   for (i = 0; i < ARRAY_SIZE (Paths); i++) {
     EFI_STATUS St;
     mChainPath = i + 1;
+    mChainStat[i] = (EFI_STATUS)-1;
     St = ChainloadFile (ImageHandle, Paths[i]);
+    mChainStat[i] = St;
     LogMsg ((St == EFI_SUCCESS) ? L"CHAIN_OK" : L"CHAIN_FAIL");
     if (!EFI_ERROR (St)) {
       return EFI_SUCCESS;
@@ -1088,9 +1091,13 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
       CHAR16 Msg[64];
       FillRect (0, mHeight - 320, mWidth, 200, UI_BG);
       DrawText (48, mHeight - 300, L"WINDOWS CHAINLOAD FAILED", UI_WARN, UI_BG, 3);
-      UnicodeSPrint (Msg, sizeof (Msg), L"STATUS = 0x%lx   PATH = %d",
-                     (UINT64)mChainStatus, (UINT32)mChainPath);
-      DrawText (48, mHeight - 240, Msg, UI_TEXT, UI_BG, 3);
+      UnicodeSPrint (Msg, sizeof (Msg),
+                     L"1=%012lx 2=%012lx 3=%012lx 4=%012lx",
+                     (UINT64)mChainStat[0], (UINT64)mChainStat[1],
+                     (UINT64)mChainStat[2], (UINT64)mChainStat[3]);
+      DrawText (48, mHeight - 240, Msg, UI_TEXT, UI_BG, 2);
+      UnicodeSPrint (Msg, sizeof (Msg), L"LAST PATH = %d", (UINT32)mChainPath);
+      DrawText (48, mHeight - 190, Msg, UI_DIM, UI_BG, 2);
       gBS->Stall (8000000);
     }
     return EFI_SUCCESS;
