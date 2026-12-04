@@ -6,6 +6,9 @@ on:
     paths:
       - 'Platforms/AndromedaPkg/Applications/DualBootApp/**'
 
+env:
+  WM_CI_BUILD: true
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -21,23 +24,17 @@ jobs:
 
       - name: 收集产物
         run: |
-          echo "=== Build 顶层 ==="; ls -la Build | head -20
-          echo "=== 目录结构 ==="; find Build -maxdepth 3 -type d | head -40
-          echo "=== 所有 efi（前 50） ==="; find Build -name '*.efi' | head -50
-          echo "=== DualBootApp 相关 ==="; find Build -iname '*dualboot*' | head -20
-          echo "=== ci_artifacts 目录 ==="; find Build -type d -name ci_artifacts | head
           mkdir -p out
-          find Build -iname '*DualBootApp*.efi' -exec cp -v {} out/ \; || true
-          find Build -path '*ci_artifacts*' -type f -exec cp -v {} out/ \; || true
-          echo "=== out ==="; ls -lh out
           {
-            echo "## Build 顶层"; ls -la Build | head -20
-            echo; echo "## 目录"; find Build -maxdepth 3 -type d | head -60
-            echo; echo "## efi"; find Build -name '*.efi' | head -60
-            echo; echo "## dualboot"; find Build -iname '*dualboot*' | head -30
-            echo; echo "## ci_artifacts"; find Build -type d -name ci_artifacts | head
-            echo; echo "## 全部文件样例"; find Build -type f | head -40
+            echo "## DualBootApp 相关文件"
+            find Build -ipath '*DualBootApp*' | head -40
+            echo
+            echo "## BUILDLOG 里 DualBootApp 的报错"
+            grep -i -A6 "DualBootApp" Build/BUILDLOG_*.txt | head -120
           } > out/diag.txt
+          find Build -iname 'DualBootApp.efi' -exec cp -v {} out/ \;
+          find Build -path '*ci_artifacts*' -type f -exec cp -v {} out/ \; 2>/dev/null
+          ls -lh out
 
       - uses: actions/upload-artifact@v4
         with:
