@@ -39,6 +39,7 @@
   gEfiHiiFontProtocolGuid
   gEfiDevicePathProtocolGuid
   gEfiLoadedImageProtocolGuid
+  gEfiAbsolutePointerProtocolGuid
 
 [Guids]
   gEfiFileInfoGuid
