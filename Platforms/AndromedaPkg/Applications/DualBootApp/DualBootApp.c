@@ -129,6 +129,16 @@ FillRect (UINTN X, UINTN Y, UINTN W, UINTN H, UINT32 Rgb)
 }
 
 STATIC VOID
+StageColor (UINT32 Rgb)
+{
+  if (mGop == NULL) {
+    return;
+  }
+  FillRect (0, 0, mWidth, mHeight, Rgb);
+  gBS->Stall (700000);
+}
+
+STATIC VOID
 StrokeRect (UINTN X, UINTN Y, UINTN W, UINTN H, UINTN T, UINT32 Rgb)
 {
   FillRect (X, Y, W, T, Rgb);
@@ -254,6 +264,23 @@ BlitBmp (CONST UINT8 *Data, UINTN Size, UINTN DstX, UINTN DstY, UINTN MaxW, UINT
 /* ------------------------------------------------------------------ */
 /* 文件系统                                                            */
 /* ------------------------------------------------------------------ */
+
+STATIC VOID
+ConnectAll (VOID)
+{
+  EFI_STATUS  Status;
+  EFI_HANDLE *Handles = NULL;
+  UINTN       Count = 0, i;
+
+  Status = gBS->LocateHandleBuffer (AllHandles, NULL, NULL, &Count, &Handles);
+  if (EFI_ERROR (Status)) {
+    return;
+  }
+  for (i = 0; i < Count; i++) {
+    gBS->ConnectController (Handles[i], NULL, NULL, TRUE);
+  }
+  FreePool (Handles);
+}
 
 STATIC EFI_FILE_PROTOCOL *
 OpenEspRoot (VOID)
@@ -594,6 +621,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   UINTN                    Remain = TIMEOUT_SEC;
   BOOLEAN                  Timeout = FALSE;
 
+  ConnectAll ();
   Root = OpenEspRoot ();
   mRootForLog = Root;
   LogMsg (L"START");
@@ -606,14 +634,16 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   mWidth  = mGop->Mode->Info->HorizontalResolution;
   mHeight = mGop->Mode->Info->VerticalResolution;
   LogMsg (L"GOP_OK");
-  FillRect (0, 0, mWidth, mHeight, 0x00CC0000);   /* 红屏：证明程序在跑 */
-  gBS->Stall (600000);
+  StageColor (0x00CC0000);        /* 1 红：程序跑起来 + 拿到 GOP */
 
   if (!EFI_ERROR (gBS->LocateProtocol (&gEfiHiiFontProtocolGuid, NULL, (VOID **)&mFont))) {
     /* 字体可用，文字才画得出来 */
   }
   mBlt = AllocateZeroPool (sizeof (EFI_IMAGE_OUTPUT));
 
+  if (Root != NULL) {
+    StageColor (0x00FF8000);      /* 2 橙：找到 ESP 文件系统 */
+  }
   mRootForLog = Root;
   if (Root != NULL) {
     ReadWholeFile (Root, IMG_WIN, &WinIcon, &WinIconSize);
@@ -621,6 +651,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   }
 
   LogMsg (L"ICONS_LOADED");
+  StageColor (0x00FFD700);        /* 3 黄：图标读完 */
   Status = gBS->CreateEvent (EVT_TIMER, TPL_APPLICATION, NULL, NULL, &TimerEvent);
   if (EFI_ERROR (Status)) {
     return Status;
@@ -668,8 +699,10 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   gBS->CloseEvent (TimerEvent);
 
   LogMsg (L"SELECTED");
+  StageColor (0x0000CC00);        /* 4 绿：进入选择结果 */
   if (Sel == SEL_WINDOWS) {
     LogMsg (L"CHAINLOAD");
+    StageColor (0x000000CC);      /* 5 蓝：开始转发 Windows */
     /* 若本程序被放在 Windows 引导位上（bootmgfw.efi），需要主动转发 */
     Status = ChainloadWindows (ImageHandle);
     if (EFI_ERROR (Status)) {
