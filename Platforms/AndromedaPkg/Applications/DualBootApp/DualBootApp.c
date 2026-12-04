@@ -149,7 +149,6 @@ DrawString (UINTN X, UINTN Y, CONST CHAR16 *Str, UINT32 Rgb, UINTN Size)
   mBgPixel = MakePixel (UI_BG);
 
   ZeroMem (&FontInfo, sizeof (FontInfo));
-  FontInfo.FontInfo.FontInfoMask = 0;
   FontInfo.FontInfo.FontSize     = (UINT16)(Size ? Size : 16);
   FontInfo.ForegroundColor       = mFgPixel;
   FontInfo.BackgroundColor       = mBgPixel;
