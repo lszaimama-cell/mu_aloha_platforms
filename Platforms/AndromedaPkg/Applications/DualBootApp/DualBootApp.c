@@ -744,6 +744,38 @@ ChainloadFile (EFI_HANDLE ImageHandle, CONST CHAR16 *Path)
   return mChainStatus;
 }
 
+/* 把 ESP 上的 src 文件内容覆盖写到 dst 文件 */
+STATIC EFI_STATUS
+CopyFile (EFI_FILE_PROTOCOL *Root, CONST CHAR16 *Src, CONST CHAR16 *Dst)
+{
+  EFI_STATUS         Status;
+  UINT8             *Buf = NULL;
+  UINTN              Size = 0;
+  EFI_FILE_PROTOCOL *F = NULL;
+
+  if (Root == NULL) {
+    return EFI_NOT_FOUND;
+  }
+  Status = ReadWholeFile (Root, Src, &Buf, &Size);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  Status = Root->Open (Root, &F, (CHAR16 *)Dst,
+             EFI_FILE_MODE_CREATE | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_READ, 0);
+  if (EFI_ERROR (Status)) {
+    FreePool (Buf);
+    return Status;
+  }
+  F->SetPosition (F, 0);
+  if (EFI_ERROR (F->Write (F, &Size, Buf))) {
+    Status = EFI_DEVICE_ERROR;
+  }
+  F->Flush (F);
+  F->Close (F);
+  FreePool (Buf);
+  return Status;
+}
+
 STATIC EFI_STATUS
 ChainloadWindows (EFI_HANDLE ImageHandle)
 {
@@ -1155,6 +1187,19 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
     Status = ChainloadWindows (ImageHandle);
     if (EFI_ERROR (Status)) {
       CHAR16 Msg[64];
+      /* 兜底：把原版引导复制回去，重启由固件自己加载 Windows */
+      LogMsg (L"SWAP_FALLBACK");
+      DrawText (48, mHeight - 380, L"CHAINLOAD FAILED - SWAPPING BOOT FILES", UI_WARN, UI_BG, 3);
+      if (!EFI_ERROR (CopyFile (mRootForLog, L"\\EFI\\Microsoft\\Boot\\bootmgfw_orig.efi",
+                                L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi")) &&
+          !EFI_ERROR (CopyFile (mRootForLog, L"\\EFI\\BOOT\\BOOTAA64_orig.EFI",
+                                L"\\EFI\\BOOT\\BOOTAA64.EFI"))) {
+        LogMsg (L"SWAP_OK");
+        DrawText (48, mHeight - 320, L"BOOT FILES RESTORED - REBOOTING", UI_ACCENT, UI_BG, 3);
+        gBS->Stall (2000000);
+        gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+      }
+      LogMsg (L"SWAP_FAIL");
       FillRect (0, mHeight - 320, mWidth, 200, UI_BG);
       DrawText (48, mHeight - 300, L"WINDOWS CHAINLOAD FAILED", UI_WARN, UI_BG, 3);
       UnicodeSPrint (Msg, sizeof (Msg),
