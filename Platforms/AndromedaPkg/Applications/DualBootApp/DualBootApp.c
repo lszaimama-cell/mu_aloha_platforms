@@ -1032,15 +1032,26 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
       } else if (Key.UnicodeChar == 0x0D) {
         switch (ASel) {
           case ADV_RECOVERY:
-            WriteMiscCommand ("boot-recovery");
-            gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+            if (EFI_ERROR (WriteMiscCommand ("boot-recovery"))) {
+              DrawText (mLayLeft, mHeight - 120, L"MISC WRITE FAILED", UI_WARN, UI_BG, 3);
+              gBS->Stall (4000000);
+            } else {
+              gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+            }
             break;
           case ADV_FASTBOOT:
-            WriteMiscCommand ("boot-fastboot");
-            gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+            if (EFI_ERROR (WriteMiscCommand ("boot-fastboot"))) {
+              DrawText (mLayLeft, mHeight - 120, L"MISC WRITE FAILED", UI_WARN, UI_BG, 3);
+              gBS->Stall (4000000);
+            } else {
+              gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+            }
             break;
           case ADV_REBOOT:
+            /* 纯重启：绝不碰引导，也不 chainload */
             gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+            DrawText (mLayLeft, mHeight - 120, L"RESET FAILED", UI_WARN, UI_BG, 3);
+            gBS->Stall (4000000);
             break;
           default:
             Done = TRUE;
