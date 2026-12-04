@@ -32,6 +32,7 @@
 #include <Protocol/HiiFont.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/LoadedImage.h>
+#include <Protocol/AbsolutePointer.h>
 #include "font5x7.h"
 
 #define UI_BG       0x000B0D10
@@ -64,6 +65,8 @@ STATIC UINTN                         mSfsCount   = 0;
 STATIC BOOLEAN                       mEspOk      = FALSE;
 STATIC EFI_HANDLE                    mOwnDevHandle = NULL;
 STATIC EFI_STATUS                    mChainStatus  = 0;
+STATIC EFI_ABSOLUTE_POINTER_PROTOCOL *mAbsPtr      = NULL;
+STATIC UINTN                         mWaitCount    = 2;
 STATIC UINTN                         mChainPath    = 0;
 STATIC EFI_FILE_PROTOCOL            *mRootForLog = NULL;
 STATIC EFI_HII_FONT_PROTOCOL        *mFont     = NULL;
@@ -735,11 +738,27 @@ DrawDiag (VOID)
   CHAR16 Buf[64];
   UINTN  Y = 60;
 
-  UnicodeSPrint (Buf, sizeof (Buf), L"SFS=%d ESP=%d DP=%d CH=%lx P=%d",
+  UnicodeSPrint (Buf, sizeof (Buf), L"SFS=%d ESP=%d DP=%d TP=%d CH=%lx P=%d",
                  (UINT32)mSfsCount, (UINT32)(mEspOk ? 1 : 0),
                  (UINT32)(mEspDevPath != NULL ? 1 : 0),
+                 (UINT32)(mAbsPtr != NULL ? 1 : 0),
                  (UINT64)mChainStatus, (UINT32)mChainPath);
   DrawText (48, Y, Buf, UI_WARN, UI_BG, 2);
+}
+
+STATIC UINTN mLayLeft, mLayCardW, mLayCardH, mLayTop, mLayPillX, mLayPillY, mLayPillW, mLayPillH;
+
+STATIC VOID
+ComputeLayout (VOID)
+{
+  mLayLeft  = 48;
+  mLayCardW = mWidth - 96;
+  mLayCardH = 190;
+  mLayTop   = 260;
+  mLayPillW = mLayCardW / 2;
+  mLayPillH = 76;
+  mLayPillX = mLayLeft + (mLayCardW - mLayPillW) / 2;
+  mLayPillY = mLayTop + mLayCardH * 2 + 48;
 }
 
 STATIC CONST CHAR16 *mAdvName = L"ADVANCED OPTIONS";
@@ -755,6 +774,27 @@ DrawPill (UINTN X, UINTN Y, UINTN W, UINTN H, BOOLEAN Selected, CONST CHAR16 *Te
   StrokeRect (X, Y, W, H, Selected ? 3 : 2, Selected ? UI_ACCENT : UI_LINE);
   DrawText (X + (W - DbStrLen (Text) * 6 * 2) / 2, Y + (H - 14) / 2,
             Text, Selected ? UI_ACCENT : UI_DIM, Bg, 2);
+}
+
+STATIC BOOLEAN
+HitTest (UINTN X, UINTN Y, UINTN *Item)
+{
+  if (Y >= mLayPillY && Y < mLayPillY + mLayPillH &&
+      X >= mLayPillX && X < mLayPillX + mLayPillW) {
+    *Item = 2;
+    return TRUE;
+  }
+  if (X >= mLayLeft && X < mLayLeft + mLayCardW) {
+    if (Y >= mLayTop && Y < mLayTop + mLayCardH) {
+      *Item = 0;
+      return TRUE;
+    }
+    if (Y >= mLayTop + mLayCardH + 24 && Y < mLayTop + mLayCardH * 2 + 24) {
+      *Item = 1;
+      return TRUE;
+    }
+  }
+  return FALSE;
 }
 
 STATIC VOID
@@ -785,14 +825,8 @@ STATIC VOID
 DrawUi (SELECTION Sel, UINTN RemainSec, CONST UINT8 *WinIcon, UINTN WinIconSize,
         CONST UINT8 *AndIcon, UINTN AndIconSize)
 {
-  UINTN CardW = mWidth - 96;
-  UINTN CardH = 190;
-  UINTN Left  = 48;
-  UINTN Top   = 260;
-  UINTN PillW = CardW / 2;
-  UINTN PillH = 76;
-  UINTN PillX = Left + (CardW - PillW) / 2;
-  UINTN PillY = Top + CardH * 2 + 24 * 2;
+  UINTN CardW = mLayCardW, CardH = mLayCardH, Left = mLayLeft, Top = mLayTop;
+  UINTN PillW = mLayPillW, PillH = mLayPillH, PillX = mLayPillX, PillY = mLayPillY;
   CHAR16 Buf[96];
 
   FillRect (0, 0, mWidth, mHeight, UI_BG);
@@ -850,7 +884,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   EFI_FILE_PROTOCOL       *Root = NULL;
   UINT8                   *WinIcon = NULL, *AndIcon = NULL, *BootImg = NULL;
   UINTN                    WinIconSize = 0, AndIconSize = 0, BootImgSize = 0;
-  EFI_EVENT                TimerEvent = NULL, WaitList[2];
+  EFI_EVENT                TimerEvent = NULL, WaitList[3];
   SELECTION                Sel = SEL_ANDROID;
   UINTN                    Remain = TIMEOUT_SEC;
   BOOLEAN                  Timeout = FALSE;
@@ -874,6 +908,8 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 
   (VOID)gBS->LocateProtocol (&gEfiHiiFontProtocolGuid, NULL, (VOID **)&mFont);
   mBlt = AllocateZeroPool (sizeof (EFI_IMAGE_OUTPUT));
+  (VOID)gBS->LocateProtocol (&gEfiAbsolutePointerProtocolGuid, NULL, (VOID **)&mAbsPtr);
+  ComputeLayout ();
 
   if (Root != NULL) {
     StageColor (0x00FF8000);      /* 2 橙：找到 ESP 文件系统 */
@@ -894,6 +930,15 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 
   WaitList[0] = gST->ConIn->WaitForKey;
   WaitList[1] = TimerEvent;
+  {
+    UINTN WCount = 2;
+    if (mAbsPtr != NULL && mAbsPtr->WaitForInput != NULL) {
+      WaitList[2] = mAbsPtr->WaitForInput;
+      WCount = 3;
+    }
+    /* 存到静态，供循环使用 */
+    mWaitCount = WCount;
+  }
 
   /* ---- 主菜单 ---- */
   for (;;) {
@@ -901,7 +946,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 
     {
       UINTN Index = 0;
-      Status = gBS->WaitForEvent (2, WaitList, &Index);
+      Status = gBS->WaitForEvent (mWaitCount, WaitList, &Index);
       if (Index == 1) {
         if (Remain > 0) {
           Remain--;
@@ -910,6 +955,32 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
         Timeout = TRUE;
         break;
       }
+    }
+
+    if (Index == 2 && mAbsPtr != NULL) {
+      EFI_ABSOLUTE_POINTER_STATE St;
+      UINTN                     Item = 0;
+      if (!EFI_ERROR (mAbsPtr->GetState (mAbsPtr, &St)) && (St.ActiveButtons & 1) != 0) {
+        UINTN Tx = St.CurrentX;
+        UINTN Ty = St.CurrentY;
+        /* 触摸屏坐标范围可能不是屏幕分辨率，按比例映射 */
+        if (mAbsPtr->Mode != NULL && mAbsPtr->Mode->AbsoluteMaxX > 0 && mAbsPtr->Mode->AbsoluteMaxY > 0) {
+          Tx = Tx * mWidth  / (mAbsPtr->Mode->AbsoluteMaxX + 1);
+          Ty = Ty * mHeight / (mAbsPtr->Mode->AbsoluteMaxY + 1);
+        }
+        if (HitTest (Tx, Ty, &Item)) {
+          if ((SELECTION)Item == Sel) {
+            break;                      /* 再点一次 = 确认 */
+          }
+          Sel = (SELECTION)Item;
+          Remain = TIMEOUT_SEC;
+        }
+        gBS->Stall (250000);
+        while (mAbsPtr->GetState (mAbsPtr, &St) == EFI_SUCCESS && (St.ActiveButtons & 1) != 0) {
+          gBS->Stall (20000);
+        }
+      }
+      continue;
     }
 
     {
