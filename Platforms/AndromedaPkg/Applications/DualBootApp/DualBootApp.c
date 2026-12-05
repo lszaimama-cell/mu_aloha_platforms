@@ -776,6 +776,52 @@ CopyFile (EFI_FILE_PROTOCOL *Root, CONST CHAR16 *Src, CONST CHAR16 *Dst)
   return Status;
 }
 
+/* 重命名 ESP 上的文件（纯目录操作，比复制安全得多） */
+STATIC EFI_STATUS
+RenameFile (EFI_FILE_PROTOCOL *Root, CONST CHAR16 *OldName, CONST CHAR16 *NewName)
+{
+  EFI_STATUS         Status;
+  EFI_FILE_PROTOCOL *F = NULL;
+  EFI_FILE_INFO     *Info = NULL;
+  UINTN              InfoSize = 0;
+
+  if (Root == NULL) {
+    return EFI_NOT_FOUND;
+  }
+  /* 目标已存在就先删掉 */
+  Status = Root->Open (Root, &F, (CHAR16 *)NewName, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
+  if (!EFI_ERROR (Status)) {
+    F->Delete (F);
+  }
+
+  Status = Root->Open (Root, &F, (CHAR16 *)OldName, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = F->GetInfo (F, &gEfiFileInfoGuid, &InfoSize, NULL);
+  if (Status != EFI_BUFFER_TOO_SMALL) {
+    F->Close (F);
+    return Status;
+  }
+  Info = AllocatePool (InfoSize);
+  if (Info == NULL) {
+    F->Close (F);
+    return EFI_OUT_OF_RESOURCES;
+  }
+  Status = F->GetInfo (F, &gEfiFileInfoGuid, &InfoSize, Info);
+  if (EFI_ERROR (Status)) {
+    FreePool (Info);
+    F->Close (F);
+    return Status;
+  }
+  StrCpyS (Info->FileName, (InfoSize - SIZE_OF_EFI_FILE_INFO) / sizeof (CHAR16), NewName);
+  Status = F->SetInfo (F, &gEfiFileInfoGuid, InfoSize, Info);
+  FreePool (Info);
+  F->Close (F);
+  return Status;
+}
+
 STATIC EFI_STATUS
 ChainloadWindows (EFI_HANDLE ImageHandle)
 {
@@ -1190,10 +1236,22 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
       /* 兜底：把原版引导复制回去，重启由固件自己加载 Windows */
       LogMsg (L"SWAP_FALLBACK");
       DrawText (48, mHeight - 380, L"CHAINLOAD FAILED - SWAPPING BOOT FILES", UI_WARN, UI_BG, 3);
-      if (!EFI_ERROR (CopyFile (mRootForLog, L"\\EFI\\Microsoft\\Boot\\bootmgfw_orig.efi",
-                                L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi")) &&
-          !EFI_ERROR (CopyFile (mRootForLog, L"\\EFI\\BOOT\\BOOTAA64_orig.EFI",
-                                L"\\EFI\\BOOT\\BOOTAA64.EFI"))) {
+      {
+        EFI_STATUS R1, R2;
+        /* 把自己挪开，把原版挪到引导位（纯改名，不写数据） */
+        R1 = RenameFile (mRootForLog, L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
+                                       L"\\EFI\\Microsoft\\Boot\\bootmgfw_app.efi");
+        if (!EFI_ERROR (R1)) {
+          R1 = RenameFile (mRootForLog, L"\\EFI\\Microsoft\\Boot\\bootmgfw_orig.efi",
+                                         L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi");
+        }
+        R2 = RenameFile (mRootForLog, L"\\EFI\\BOOT\\BOOTAA64.EFI",
+                                       L"\\EFI\\BOOT\\BOOTAA64_APP.EFI");
+        if (!EFI_ERROR (R2)) {
+          R2 = RenameFile (mRootForLog, L"\\EFI\\BOOT\\BOOTAA64_orig.EFI",
+                                         L"\\EFI\\BOOT\\BOOTAA64.EFI");
+        }
+        if (!EFI_ERROR (R1) && !EFI_ERROR (R2)) {
         LogMsg (L"SWAP_OK");
         DrawText (48, mHeight - 320, L"BOOT FILES RESTORED - REBOOTING", UI_ACCENT, UI_BG, 3);
         gBS->Stall (2000000);
