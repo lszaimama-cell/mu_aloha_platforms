@@ -86,7 +86,7 @@ STATIC UINTN                         mWaitCount    = 2;
 extern CHAR8                        *gDualBootPartOverride;
 extern UINT32                        gBootTrace[32];
 extern UINT32                        gBootTraceIdx;
-extern UINT32                        gBootDbg[8];
+extern UINT32                        gBootDbg[16];
 extern UINT64                        gForceDtAddr;
 STATIC UINTN                         mChainPath    = 0;
 STATIC EFI_STATUS                    mChainStat[4] = {0,0,0,0};
@@ -1037,6 +1037,11 @@ BootAndroidDirect (VOID)
     LogMsg (Lb);
     UnicodeSPrint (Lb, sizeof (Lb), L"AD_DTB=%08x OUT=%08x",
                    (UINT32)gBootDbg[6], (UINT32)gBootDbg[7]);
+    LogMsg (Lb);
+    UnicodeSPrint (Lb, sizeof (Lb), L"AD_SUB=%d,%d,%d,%d,%d,%d,%d",
+                   (UINT32)gBootDbg[8], (UINT32)gBootDbg[9], (UINT32)gBootDbg[10],
+                   (UINT32)gBootDbg[11], (UINT32)gBootDbg[12], (UINT32)gBootDbg[13],
+                   (UINT32)gBootDbg[15]);
     LogMsg (Lb);
   }
   {
