@@ -958,7 +958,16 @@ BootAndroidDirect (VOID)
       LogMsg (Lb);
     }
     if (Need > 4096 && Need <= ImgSize) {
-      ImgSize = Need;
+      UINT8 *Tiny = AllocatePool (Need);
+      if (Tiny != NULL) {
+        CopyMem (Tiny, Img, Need);
+        FreePool (Img);
+        Img = Tiny;
+        ImgSize = Need;
+        LogMsg (L"AD_FREED_BIG");
+      } else {
+        ImgSize = Need;
+      }
     }
   }
 
