@@ -33,6 +33,7 @@
 #include <Protocol/DevicePath.h>
 #include <Protocol/LoadedImage.h>
 #include <Protocol/AbsolutePointer.h>
+#include <Protocol/DevicePathFromText.h>
 /* PartitionInfo.h 与 PartitionTableUpdate.h 的宏冲突，先清掉再引入 BootLib 头 */
 #undef PARTITION_TYPE_MBR
 #undef PARTITION_TYPE_GPT
@@ -73,7 +74,7 @@ BOOLEAN IsABRetryCountUpdateRequired (VOID)
 #define MAX_IMG_SIZE (160u * 1024u * 1024u)
 
 typedef enum { SEL_WINDOWS = 0, SEL_ANDROID = 1, SEL_ADVANCED = 2 } SELECTION;
-typedef enum { ADV_RECOVERY = 0, ADV_FASTBOOT = 1, ADV_REBOOT = 2, ADV_ANDROID = 3, ADV_TWRP = 4, ADV_BACK = 5 } ADVITEM;
+typedef enum { ADV_RECOVERY = 0, ADV_FASTBOOT = 1, ADV_REBOOT = 2, ADV_ANDROID = 3, ADV_TWRP = 4, ADV_FWLOAD = 5, ADV_BACK = 6 } ADVITEM;
 
 STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *mGop      = NULL;
 STATIC EFI_DEVICE_PATH_PROTOCOL     *mEspDevPath = NULL;
@@ -920,6 +921,47 @@ ChainloadWindows (EFI_HANDLE ImageHandle)
 /* 真双系统：把 ESP 里的安卓镜像写进 rawdump，再由 BootLinux 加载        */
 /* ------------------------------------------------------------------ */
 
+/* 启动固件里自带的 LinuxLoader（完整平台初始化 + 自己的启动逻辑） */
+STATIC EFI_STATUS
+LaunchFirmwareLoader (VOID)
+{
+  EFI_DEVICE_PATH_FROM_TEXT_PROTOCOL *FromText = NULL;
+  EFI_DEVICE_PATH_PROTOCOL           *Dp = NULL;
+  EFI_HANDLE                          Child = NULL;
+  EFI_STATUS                          Status;
+
+  LogMsg (L"FW_START");
+  Status = gBS->LocateProtocol (&gEfiDevicePathFromTextProtocolGuid, NULL, (VOID **)&FromText);
+  if (EFI_ERROR (Status) || FromText == NULL) {
+    LogMsg (L"FW_NO_PROTO");
+    return EFI_NOT_FOUND;
+  }
+  Dp = FromText->ConvertTextToDevicePath (
+         L"FvFile(f536d559-459f-48fa-8bbc-43b554ecae8d)");
+  if (Dp == NULL) {
+    LogMsg (L"FW_NO_DP");
+    return EFI_NOT_FOUND;
+  }
+  LogMsg (L"FW_LOAD");
+  Status = gBS->LoadImage (FALSE, gImageHandle, Dp, NULL, 0, &Child);
+  {
+    CHAR16 Lb[48];
+    UnicodeSPrint (Lb, sizeof (Lb), L"FW_LOAD_RET=0x%lx", (UINT64)Status);
+    LogMsg (Lb);
+  }
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  Status = gBS->StartImage (Child, NULL, NULL);
+  {
+    CHAR16 Lb[48];
+    UnicodeSPrint (Lb, sizeof (Lb), L"FW_START_RET=0x%lx", (UINT64)Status);
+    LogMsg (Lb);
+  }
+  gBS->UnloadImage (Child);
+  return Status;
+}
+
 STATIC EFI_STATUS
 BootDirectFrom (CONST CHAR16 *PartName)
 {
@@ -1239,8 +1281,8 @@ ComputeLayout (VOID)
 
 STATIC CONST CHAR16 *mAdvName = L"ADVANCED OPTIONS";
 STATIC CONST CHAR16 *mAdvTitle = L"ADVANCED OPTIONS";
-STATIC CONST CHAR16 *mAdvItems[] = { L"RECOVERY", L"FASTBOOT", L"REBOOT SYSTEM", L"ANDROID DIRECT", L"TWRP DIRECT", L"BACK" };
-STATIC CONST CHAR16 *mAdvDesc[]  = { L"BOOT TWRP", L"BOOT BOOTLOADER", L"RESTART NOW", L"UEFI LOADS KERNEL", L"LOAD RECOVERY IMG", L"RETURN" };
+STATIC CONST CHAR16 *mAdvItems[] = { L"RECOVERY", L"FASTBOOT", L"REBOOT SYSTEM", L"ANDROID DIRECT", L"TWRP DIRECT", L"FIRMWARE BOOT", L"BACK" };
+STATIC CONST CHAR16 *mAdvDesc[]  = { L"BOOT TWRP", L"BOOT BOOTLOADER", L"RESTART NOW", L"UEFI LOADS KERNEL", L"LOAD RECOVERY IMG", L"USE FW LOADER", L"RETURN" };
 
 STATIC VOID
 DrawPill (UINTN X, UINTN Y, UINTN W, UINTN H, BOOLEAN Selected, CONST CHAR16 *Text)
@@ -1287,7 +1329,7 @@ DrawAdvanced (UINTN Sel)
   DrawText (Left, 120, mAdvTitle, UI_TEXT, UI_BG, 4);
   DrawText (Left, 180, L"VOL+/- SELECT   POWER = OK", UI_DIM, UI_BG, 2);
 
-  for (i = 0; i < 6; i++) {
+  for (i = 0; i < 7; i++) {
     UINTN Y = Top + i * (CardH + 24);
     UINT32 Bg = (Sel == i) ? UI_CARD_SEL : UI_CARD;
     FillRect (Left, Y, CardW, CardH, Bg);
@@ -1498,9 +1540,9 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
         continue;
       }
       if (Key.ScanCode == 0x01 || Key.UnicodeChar == L'1') {
-        ASel = (ASel == 0) ? 5 : ASel - 1;
+        ASel = (ASel == 0) ? 6 : ASel - 1;
       } else if (Key.ScanCode == 0x02 || Key.UnicodeChar == L'2') {
-        ASel = (ASel + 1) % 6;
+        ASel = (ASel + 1) % 7;
       } else if (Key.UnicodeChar == 0x1B) {
         Done = TRUE;
         ShowMenu = TRUE;
@@ -1523,6 +1565,11 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
             } else {
               gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
             }
+            break;
+          case ADV_FWLOAD:
+            LaunchFirmwareLoader ();
+            DrawText (mLayLeft, mHeight - 120, L"FIRMWARE LOADER RETURNED", UI_WARN, UI_BG, 3);
+            gBS->Stall (6000000);
             break;
           case ADV_TWRP:
             BootDirectFrom (L"recovery");
