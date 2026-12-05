@@ -513,6 +513,11 @@ FindPartitionByName (CONST CHAR16 *Name)
   }
 
   FreePool (Handles);
+  if (Bio == NULL) {
+    CHAR16 Lb[64];
+    UnicodeSPrint (Lb, sizeof (Lb), L"PART_%s_NOTFOUND n=%d", (CHAR16 *)Name, (UINT32)Count);
+    LogMsg (Lb);
+  }
   return Bio;
 }
 
@@ -526,8 +531,27 @@ WriteMiscCommand (CONST CHAR8 *Cmd)
   EFI_STATUS             Status;
 
   Bio = FindPartitionByName (L"misc");
-  if (Bio == NULL || Bio->Media == NULL || !Bio->Media->MediaPresent) {
+  if (Bio == NULL) {
+    LogMsg (L"MISC_NO_PART");
     return EFI_NOT_FOUND;
+  }
+  if (Bio->Media == NULL) {
+    LogMsg (L"MISC_NO_MEDIA");
+    return EFI_NOT_FOUND;
+  }
+  if (!Bio->Media->MediaPresent) {
+    LogMsg (L"MISC_NO_PRESENT");
+    return EFI_NOT_FOUND;
+  }
+  if (Bio->Media->ReadOnly) {
+    LogMsg (L"MISC_READONLY");
+    return EFI_WRITE_PROTECTED;
+  }
+  {
+    CHAR16 Lb[64];
+    UnicodeSPrint (Lb, sizeof (Lb), L"MISC_BS=%d LS=%d", (UINT32)Bio->Media->BlockSize,
+                   (UINT32)(Bio->Media->LastBlock & 0xFFFF));
+    LogMsg (Lb);
   }
   BlockSize = Bio->Media->BlockSize;
   Buf = AllocatePool (BlockSize);
@@ -536,9 +560,13 @@ WriteMiscCommand (CONST CHAR8 *Cmd)
   }
   Status = Bio->ReadBlocks (Bio, Bio->Media->MediaId, 0, BlockSize, Buf);
   if (EFI_ERROR (Status)) {
+    CHAR16 Lb[48];
+    UnicodeSPrint (Lb, sizeof (Lb), L"MISC_READ_ERR=0x%lx", (UINT64)Status);
+    LogMsg (Lb);
     FreePool (Buf);
     return Status;
   }
+  LogMsg (L"MISC_READ_OK");
   /* bootloader_message.command[32] 在偏移 0 */
   for (i = 0; i < 32; i++) {
     Buf[i] = 0;
@@ -549,6 +577,11 @@ WriteMiscCommand (CONST CHAR8 *Cmd)
   Status = Bio->WriteBlocks (Bio, Bio->Media->MediaId, 0, BlockSize, Buf);
   if (!EFI_ERROR (Status)) {
     Bio->FlushBlocks (Bio);
+    LogMsg (L"MISC_WRITE_OK");
+  } else {
+    CHAR16 Lb[48];
+    UnicodeSPrint (Lb, sizeof (Lb), L"MISC_WRITE_ERR=0x%lx", (UINT64)Status);
+    LogMsg (Lb);
   }
   FreePool (Buf);
   return Status;
