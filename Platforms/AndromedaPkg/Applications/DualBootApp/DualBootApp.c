@@ -486,6 +486,40 @@ ReadWholeFile (EFI_FILE_PROTOCOL *Dir, CONST CHAR16 *Path, UINT8 **OutBuf, UINTN
 /* 分区与写入                                                          */
 /* ------------------------------------------------------------------ */
 
+STATIC VOID
+DumpPartitionNames (VOID)
+{
+  EFI_STATUS                   Status;
+  EFI_HANDLE                  *Handles = NULL;
+  UINTN                        Count = 0, i, Shown = 0;
+  EFI_PARTITION_INFO_PROTOCOL *Pi;
+
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiPartitionInfoProtocolGuid,
+                                    NULL, &Count, &Handles);
+  if (EFI_ERROR (Status)) {
+    LogMsg (L"DUMP_NO_PROTO");
+    return;
+  }
+  {
+    CHAR16 Lb[48];
+    UnicodeSPrint (Lb, sizeof (Lb), L"DUMP_N=%d", (UINT32)Count);
+    LogMsg (Lb);
+  }
+  for (i = 0; i < Count && Shown < 60; i++) {
+    CHAR16 Lb[80];
+    if (EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiPartitionInfoProtocolGuid, (VOID **)&Pi))) {
+      continue;
+    }
+    if (Pi->Type != PARTITION_TYPE_GPT) {
+      continue;
+    }
+    UnicodeSPrint (Lb, sizeof (Lb), L"P:%s", (CHAR16 *)Pi->Info.Gpt.PartitionName);
+    LogMsg (Lb);
+    Shown++;
+  }
+  FreePool (Handles);
+}
+
 STATIC EFI_BLOCK_IO_PROTOCOL *
 FindPartitionByName (CONST CHAR16 *Name)
 {
@@ -885,6 +919,7 @@ BootAndroidDirect (VOID)
   BootInfo               Info;
 
   LogMsg (L"AD_START");
+  DumpPartitionNames ();
 
   if (mRootForLog == NULL) {
     LogMsg (L"AD_NO_ROOT");
