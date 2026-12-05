@@ -133,3 +133,5 @@ dd if=/dev/block/by-name/boot of=/sdcard/boot.img
 4. 写完回读首块比对，不一致报 `EFI_DEVICE_ERROR`
 5. 任一步失败都**不重启**，屏幕上留错误信息 3~5 秒
 6. 二次确认框，默认焦点在“取消”
+
+<!-- trigger 1796442033 -->
