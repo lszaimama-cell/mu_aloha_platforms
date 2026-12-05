@@ -518,6 +518,9 @@ DumpPartitionNames (VOID)
     if (EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiPartitionInfoProtocolGuid, (VOID **)&Pi))) {
       continue;
     }
+    if (Pi->Type != 2) {
+      continue;
+    }
     UnicodeSPrint (Lb, sizeof (Lb), L"P:%s t=%d", (CHAR16 *)Pi->Info.Gpt.PartitionName,
                    (UINT32)Pi->Type);
     LogMsg (Lb);
@@ -544,6 +547,8 @@ FindPartitionByName (CONST CHAR16 *Name)
   for (i = 0; i < Count; i++) {
     Status = gBS->HandleProtocol (Handles[i], &gEfiPartitionInfoProtocolGuid, (VOID **)&Pi);
     if (EFI_ERROR (Status)) continue;
+    if (Pi->Type != 2) continue;
+    if (Pi->Info.Gpt.PartitionName[0] == 0) continue;
     if (StrCmp ((CHAR16 *)Pi->Info.Gpt.PartitionName, (CHAR16 *)Name) == 0) {
       if (!EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiBlockIoProtocolGuid, (VOID **)&Bio))) {
         break;
@@ -916,7 +921,7 @@ ChainloadWindows (EFI_HANDLE ImageHandle)
 STATIC EFI_STATUS
 BootDirectFrom (CONST CHAR16 *PartName)
 {
-  EFI_BLOCK_IO_PROTOCOL *SrcBio = FindPartitionByName (PartName);
+  EFI_BLOCK_IO_PROTOCOL *SrcBio = NULL;
   EFI_STATUS             Status;
   UINT8                 *Img = NULL;
   UINT8                 *Dtbo = NULL;
@@ -925,7 +930,9 @@ BootDirectFrom (CONST CHAR16 *PartName)
   BootInfo               Info;
 
   LogMsg (L"AD_START");
+  LogMsg (PartName != NULL ? PartName : L"AD_SRC_ESP");
   DumpPartitionNames ();
+  SrcBio = (PartName != NULL) ? FindPartitionByName (PartName) : NULL;
 
   if (PartName != NULL) {
     /* 从分区原始读取（用于 recovery 对照测试） */
@@ -1488,6 +1495,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
         ShowMenu = TRUE;
         Remain = TIMEOUT_SEC;
       } else if (Key.UnicodeChar == 0x0D) {
+        { CHAR16 Lb[48]; UnicodeSPrint (Lb, sizeof (Lb), L"ADV_CLICK=%d", (UINT32)ASel); LogMsg (Lb); }
         switch (ASel) {
           case ADV_RECOVERY:
             if (EFI_ERROR (WriteMiscCommand ("boot-recovery"))) {
