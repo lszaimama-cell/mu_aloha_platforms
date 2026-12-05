@@ -26,7 +26,8 @@ jobs:
           set +e
           ./build_uefi.py -d xiaomi-raphael > /tmp/编译日志.txt 2>&1
           echo "rc=$?" > /tmp/结果.txt
-          grep -a "error:" /tmp/编译日志.txt | head -30 > /tmp/错误.txt
+          grep -a -i "error" /tmp/编译日志.txt | head -40 > /tmp/错误.txt
+          tail -120 /tmp/编译日志.txt > /tmp/日志尾部.txt
 
       - name: 收集产物（只取菜单程序）
         run: |
@@ -34,6 +35,7 @@ jobs:
           find Build -iname 'DualBootApp.efi' -exec cp {} out/ \;
           cp /tmp/结果.txt out/ 2>/dev/null
           cp /tmp/错误.txt out/ 2>/dev/null
+          cp /tmp/日志尾部.txt out/ 2>/dev/null
           ls -l out
 
       - name: 上传产物
