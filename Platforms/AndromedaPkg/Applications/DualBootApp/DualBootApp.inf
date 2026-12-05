@@ -32,6 +32,7 @@
   PrintLib
   DevicePathLib
   BootLib
+  FastbootLib
   Zlib
   LibUfdt
   ArmSmcLib
