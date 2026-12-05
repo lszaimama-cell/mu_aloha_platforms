@@ -941,6 +941,33 @@ BootAndroidDirect (VOID)
     LogMsg (Lb);
   }
 
+  /* 优先使用 ESP 里从系统导出的真实设备树 */
+  if (gForceSocDtbSize == 0 && mRootForLog != NULL) {
+    UINT8 *Db = NULL;
+    UINTN  DbSize = 0;
+    if (!EFI_ERROR (ReadWholeFile (mRootForLog, L"\\android\\board.dtb", &Db, &DbSize)) &&
+        DbSize > 1024) {
+      UINT32 Total = ((UINT32)Db[4] << 24) | ((UINT32)Db[5] << 16) |
+                     ((UINT32)Db[6] << 8)  |  (UINT32)Db[7];
+      if (Db[0] == 0xD0 && Db[1] == 0x0D && Db[2] == 0xFE && Db[3] == 0xED &&
+          Total > 1024 && Total <= DbSize) {
+        gForceSocDtb = Db;
+        gForceSocDtbSize = Total;
+      } else {
+        FreePool (Db);
+      }
+      if (gForceSocDtbSize != 0) {
+        CHAR16 Lb[64];
+        UnicodeSPrint (Lb, sizeof (Lb), L"AD_BOARD_DTB SZ=%08x", (UINT32)gForceSocDtbSize);
+        LogMsg (Lb);
+      } else {
+        LogMsg (L"AD_BOARD_DTB_BAD");
+      }
+    } else {
+      LogMsg (L"AD_NO_BOARD_DTB");
+    }
+  }
+
   /* 扫描原始镜像里的 FDT 魔数，确认设备树位置 */
   {
     UINTN k, Cnt = 0, First = 0;
