@@ -1038,6 +1038,8 @@ BootAndroidDirect (VOID)
     UnicodeSPrint (Lb, sizeof (Lb), L"AD_DTB=%08x OUT=%08x",
                    (UINT32)gBootDbg[6], (UINT32)gBootDbg[7]);
     LogMsg (Lb);
+    UnicodeSPrint (Lb, sizeof (Lb), L"AD_FDT=%08x", (UINT32)gBootDbg[14]);
+    LogMsg (Lb);
     UnicodeSPrint (Lb, sizeof (Lb), L"AD_SUB=%d,%d,%d,%d,%d,%d,%d",
                    (UINT32)gBootDbg[8], (UINT32)gBootDbg[9], (UINT32)gBootDbg[10],
                    (UINT32)gBootDbg[11], (UINT32)gBootDbg[12], (UINT32)gBootDbg[13],
