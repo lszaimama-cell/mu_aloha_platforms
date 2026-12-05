@@ -32,7 +32,6 @@
   PrintLib
   DevicePathLib
   BootLib
-  FastbootLib
   Zlib
   LibUfdt
   ArmSmcLib
@@ -56,6 +55,7 @@
   gEfiDevicePathProtocolGuid
   gEfiLoadedImageProtocolGuid
   gEfiAbsolutePointerProtocolGuid
+  gEfiDevicePathFromTextProtocolGuid
   gEfiEraseBlockProtocolGuid
 
 [Guids]
