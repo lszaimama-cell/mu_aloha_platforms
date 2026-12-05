@@ -87,6 +87,7 @@ extern CHAR8                        *gDualBootPartOverride;
 extern UINT32                        gBootTrace[32];
 extern UINT32                        gBootTraceIdx;
 extern UINT32                        gBootDbg[8];
+extern UINT64                        gForceDtAddr;
 STATIC UINTN                         mChainPath    = 0;
 STATIC EFI_STATUS                    mChainStat[4] = {0,0,0,0};
 STATIC EFI_FILE_PROTOCOL            *mRootForLog = NULL;
@@ -1020,6 +1021,7 @@ BootAndroidDirect (VOID)
 
   LogMsg (L"AD_CALL_BOOTLINUX");
   gBootTraceIdx = 0;
+  gForceDtAddr = 0x0000000086000000ULL;   /* 给内核解压腾出约 95MB 空间 */
   Status = BootLinux (&Info);
   {
     CHAR16 Lb[96];
