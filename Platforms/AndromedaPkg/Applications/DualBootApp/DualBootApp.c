@@ -969,8 +969,8 @@ BootDirectFrom (CONST CHAR16 *PartName)
     LogMsg (Lb);
   }
 
-  /* 优先使用 ESP 里从系统导出的真实设备树 */
-  if (gForceSocDtbSize == 0 && mRootForLog != NULL) {
+  /* 只在加载安卓时使用 ESP 里导出的设备树；TWRP 用它镜像自带的 */
+  if (PartName == NULL && gForceSocDtbSize == 0 && mRootForLog != NULL) {
     UINT8 *Db = NULL;
     UINTN  DbSize = 0;
     if (!EFI_ERROR (ReadWholeFile (mRootForLog, L"\\android\\board.dtb", &Db, &DbSize)) &&
