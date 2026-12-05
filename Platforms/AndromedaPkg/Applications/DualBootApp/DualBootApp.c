@@ -911,10 +911,10 @@ STATIC EFI_STATUS
 BootAndroidDirect (VOID)
 {
   EFI_STATUS             Status;
-  EFI_BLOCK_IO_PROTOCOL *Bio;
   UINT8                 *Img = NULL;
-  UINTN                  ImgSize = 0, BlockSize, Off, Chunk;
-  UINT8                 *Tmp;
+  UINT8                 *Dtbo = NULL;
+  UINTN                  ImgSize = 0, DtboSize = 0;
+  EFI_BLOCK_IO_PROTOCOL *DtboBio;
   BootInfo               Info;
 
   LogMsg (L"AD_START");
@@ -935,53 +935,49 @@ BootAndroidDirect (VOID)
     LogMsg (Lb);
   }
 
-  /* 1) 把镜像写进 rawdump 分区 */
-  Bio = FindPartitionByName (L"rawdump");
-  if (Bio == NULL || Bio->Media == NULL) {
-    LogMsg (L"AD_NO_RAWMAP");
-    FreePool (Img);
-    return EFI_NOT_FOUND;
-  }
-  BlockSize = Bio->Media->BlockSize;
-  Chunk = (4 * 1024 * 1024 / BlockSize) * BlockSize;
-  if (Chunk == 0) Chunk = BlockSize;
-  Tmp = AllocatePool (Chunk);
-  if (Tmp == NULL) {
-    FreePool (Img);
-    return EFI_OUT_OF_RESOURCES;
-  }
-  for (Off = 0; Off < ImgSize; Off += Chunk) {
-    UINTN Len = ImgSize - Off;
-    UINTN BlocksThis;
-    if (Len > Chunk) Len = Chunk;
-    BlocksThis = (Len + BlockSize - 1) / BlockSize;
-    ZeroMem (Tmp, Chunk);
-    CopyMem (Tmp, Img + Off, Len);
-    Status = Bio->WriteBlocks (Bio, Bio->Media->MediaId, Off / BlockSize, BlocksThis * BlockSize, Tmp);
-    if (EFI_ERROR (Status)) {
-      LogMsg (L"AD_WRITE_FAIL");
-      FreePool (Tmp); FreePool (Img);
-      return Status;
-    }
-  }
-  Bio->FlushBlocks (Bio);
-  FreePool (Tmp);
-  LogMsg (L"AD_WRITTEN");
-
-  /* 2) 平台初始化 */
+  /* 1) 平台初始化（BootLinux 依赖分区表与板级信息） */
   Status = EnumeratePartitions ();
   LogMsg (EFI_ERROR (Status) ? L"AD_ENUM_FAIL" : L"AD_ENUM_OK");
   UpdatePartitionEntries ();
   Status = BoardInit ();
   LogMsg (EFI_ERROR (Status) ? L"AD_BOARD_FAIL" : L"AD_BOARD_OK");
 
-  /* 3) 指定从 rawdump 读，调用 BootLinux */
-  gDualBootPartOverride = "rawdump";
+  /* 3) 把内存中的 boot.img 直接交给 BootLinux */
+  gDualBootPartOverride = NULL;
   ZeroMem (&Info, sizeof (Info));
   Info.MultiSlotBoot    = FALSE;
   Info.BootIntoRecovery = FALSE;
   Info.BootReasonAlarm  = FALSE;
-  StrCpyS (Info.Pname, MAX_GPT_NAME_SIZE, L"rawdump");
+  StrCpyS (Info.Pname, MAX_GPT_NAME_SIZE, L"boot");
+
+  Info.Images[0].Name        = "boot";
+  Info.Images[0].ImageBuffer = Img;
+  Info.Images[0].ImageSize   = ImgSize;
+  Info.NumLoadedImages       = 1;
+
+  /* dtbo 分区整块读进来，交给 BootLinux 选设备树 */
+  DtboBio = FindPartitionByName (L"dtbo");
+  if (DtboBio != NULL && DtboBio->Media != NULL) {
+    DtboSize = (DtboBio->Media->LastBlock + 1) * DtboBio->Media->BlockSize;
+    Dtbo = AllocatePool (DtboSize);
+    if (Dtbo != NULL) {
+      if (EFI_ERROR (DtboBio->ReadBlocks (DtboBio, DtboBio->Media->MediaId, 0,
+                                          DtboSize, Dtbo))) {
+        FreePool (Dtbo);
+        Dtbo = NULL;
+        LogMsg (L"AD_DTBO_READ_FAIL");
+      } else {
+        Info.Images[1].Name        = "dtbo";
+        Info.Images[1].ImageBuffer = Dtbo;
+        Info.Images[1].ImageSize   = DtboSize;
+        Info.NumLoadedImages       = 2;
+        LogMsg (L"AD_DTBO_OK");
+      }
+    }
+  } else {
+    LogMsg (L"AD_NO_DTBO_PART");
+  }
+  LogMsg (L"AD_IMAGES_READY");
 
   LogMsg (L"AD_CALL_BOOTLINUX");
   Status = BootLinux (&Info);
@@ -989,6 +985,9 @@ BootAndroidDirect (VOID)
     CHAR16 Lb[48];
     UnicodeSPrint (Lb, sizeof (Lb), L"AD_RET=0x%lx", (UINT64)Status);
     LogMsg (Lb);
+  }
+  if (Dtbo != NULL) {
+    FreePool (Dtbo);
   }
   FreePool (Img);
   return Status;
