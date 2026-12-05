@@ -43,6 +43,12 @@
 /* 避免与 Protocol/PartitionInfo.h 的宏冲突，这里只声明需要的函数 */
 EFI_STATUS EnumeratePartitions (VOID);
 VOID       UpdatePartitionEntries (VOID);
+
+/* A-only 设备不需要 A/B 重试计数，这里提供桩实现补齐链接 */
+BOOLEAN IsABRetryCountUpdateRequired (VOID)
+{
+  return FALSE;
+}
 #include "font5x7.h"
 
 #define UI_BG       0x000B0D10
