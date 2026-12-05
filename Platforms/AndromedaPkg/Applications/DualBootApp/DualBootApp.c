@@ -744,38 +744,6 @@ ChainloadFile (EFI_HANDLE ImageHandle, CONST CHAR16 *Path)
   return mChainStatus;
 }
 
-/* 把 ESP 上的 src 文件内容覆盖写到 dst 文件 */
-STATIC EFI_STATUS
-CopyFile (EFI_FILE_PROTOCOL *Root, CONST CHAR16 *Src, CONST CHAR16 *Dst)
-{
-  EFI_STATUS         Status;
-  UINT8             *Buf = NULL;
-  UINTN              Size = 0;
-  EFI_FILE_PROTOCOL *F = NULL;
-
-  if (Root == NULL) {
-    return EFI_NOT_FOUND;
-  }
-  Status = ReadWholeFile (Root, Src, &Buf, &Size);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-  Status = Root->Open (Root, &F, (CHAR16 *)Dst,
-             EFI_FILE_MODE_CREATE | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_READ, 0);
-  if (EFI_ERROR (Status)) {
-    FreePool (Buf);
-    return Status;
-  }
-  F->SetPosition (F, 0);
-  if (EFI_ERROR (F->Write (F, &Size, Buf))) {
-    Status = EFI_DEVICE_ERROR;
-  }
-  F->Flush (F);
-  F->Close (F);
-  FreePool (Buf);
-  return Status;
-}
-
 /* 重命名 ESP 上的文件（纯目录操作，比复制安全得多） */
 STATIC EFI_STATUS
 RenameFile (EFI_FILE_PROTOCOL *Root, CONST CHAR16 *OldName, CONST CHAR16 *NewName)
