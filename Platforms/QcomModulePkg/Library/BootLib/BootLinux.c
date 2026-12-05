@@ -891,7 +891,6 @@ UpdateBootParamsSizeAndCmdLine (BootInfo *Info, BootParamlist *BootParamlistPtr)
   return EFI_SUCCESS;
 }
 
-EFI_STATUS
 /* 双系统：允许调用方指定从哪个分区读取 boot 镜像（NULL 表示用默认逻辑） */
 CHAR8 *gDualBootPartOverride = NULL;
 
