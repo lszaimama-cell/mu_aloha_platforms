@@ -34,8 +34,11 @@
 #include <Protocol/LoadedImage.h>
 #include <Protocol/AbsolutePointer.h>
 #include <Library/BootLinux.h>
-#include <Library/PartitionTableUpdate.h>
 #include <Library/Board.h>
+
+/* 避免与 Protocol/PartitionInfo.h 的宏冲突，这里只声明需要的函数 */
+EFI_STATUS EnumeratePartitions (VOID);
+VOID       UpdatePartitionEntries (VOID);
 #include "font5x7.h"
 
 #define UI_BG       0x000B0D10
@@ -901,7 +904,7 @@ BootAndroidDirect (VOID)
   Info.MultiSlotBoot    = FALSE;
   Info.BootIntoRecovery = FALSE;
   Info.BootReasonAlarm  = FALSE;
-  AsciiStrCpyS (Info.Pname, MAX_GPT_NAME_SIZE, "rawdump");
+  StrCpyS (Info.Pname, MAX_GPT_NAME_SIZE, L"rawdump");
 
   LogMsg (L"AD_CALL_BOOTLINUX");
   Status = BootLinux (&Info);
