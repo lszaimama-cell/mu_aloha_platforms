@@ -87,6 +87,12 @@
 
 #include <Library/MemoryMapHelperLib.h>
 
+/* 双系统调试：步骤追踪与数值记录 */
+UINT32 gBootTrace[32] = {0};
+UINT32 gBootTraceIdx = 0;
+UINT32 gBootDbg[8] = {0};
+
+
 STATIC QCOM_SCM_MODE_SWITCH_PROTOCOL *pQcomScmModeSwitchProtocol = NULL;
 STATIC BOOLEAN BootDevImage;
 
@@ -899,9 +905,6 @@ UpdateBootParamsSizeAndCmdLine (BootInfo *Info, BootParamlist *BootParamlistPtr)
 }
 
 /* 双系统调试：记录 BootLinux 内部步骤 */
-UINT32 gBootTrace[32] = {0};
-UINT32 gBootTraceIdx = 0;
-UINT32 gBootDbg[8] = {0};
 #define TRC(n) do { if (gBootTraceIdx < 32) { gBootTrace[gBootTraceIdx++] = (n); } } while (0)
 
 /* 双系统：允许调用方指定从哪个分区读取 boot 镜像（NULL 表示用默认逻辑） */
