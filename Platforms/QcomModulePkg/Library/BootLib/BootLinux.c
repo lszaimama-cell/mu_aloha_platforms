@@ -90,7 +90,7 @@
 /* 双系统调试：步骤追踪与数值记录 */
 UINT32 gBootTrace[32] = {0};
 UINT32 gBootTraceIdx = 0;
-UINT32 gBootDbg[8] = {0};
+UINT32 gBootDbg[16] = {0};
 UINT64 gForceDtAddr = 0;
 VOID *gGzOut = NULL;
 UINT32 gGzOutSize = 0;
@@ -388,12 +388,14 @@ ApplyOverlay (BootParamlist *BootParamlistPtr,
     goto out;
   }
 
+  gBootDbg[10] = 1;
   if (!pre_overlay_malloc ()) {
     DEBUG ((EFI_D_ERROR,
            "ApplyOverlay: Unable to Allocate Pre Buffer for Overlay\n"));
     return EFIERR (0x101);  /* 诊断码 1 */
   }
 
+  gBootDbg[11] = 1;
   TmpDtbHdr = ufdt_install_blob (AppendedDtHdr, fdt_totalsize (AppendedDtHdr));
   if (!TmpDtbHdr) {
     DEBUG ((EFI_D_ERROR, "ApplyOverlay: Install blob failed\n"));
@@ -525,12 +527,14 @@ DTBImgCheckAndAppendDT (BootInfo *Info, BootParamlist *BootParamlistPtr)
   }
 
   DtboImgInvalid = LoadAndValidateDtboImg (Info, BootParamlistPtr);
+  gBootDbg[8] = (UINT32)DtboImgInvalid;
   if (!DtboImgInvalid) {
     // appended device tree
     Dtb = DeviceTreeAppended (ImageBuffer,
                              ImageSize,
                              BootParamlistPtr->DtbOffset,
                              (VOID *)BootParamlistPtr->DeviceTreeLoadAddr);
+    gBootDbg[9] = (Dtb != NULL) ? 1 : 0;
     if (!Dtb) {
       if (BootParamlistPtr->DtbOffset >= ImageSize) {
         DEBUG ((EFI_D_ERROR, "Dtb offset goes beyond the image size\n"));
@@ -642,14 +646,17 @@ DTBImgCheckAndAppendDT (BootInfo *Info, BootParamlist *BootParamlistPtr)
       }
     }
 
+    gBootDbg[12] = 1;
     Status = ApplyOverlay (BootParamlistPtr,
                            SocDtb,
                            DtsList);
+    gBootDbg[13] = (UINT32)Status;
     if (Status != EFI_SUCCESS) {
       DEBUG ((EFI_D_ERROR, "Error: Dtb overlay failed\n"));
       return Status;
     }
   }
+  gBootDbg[15] = 1;
   return EFI_SUCCESS;
 }
 
