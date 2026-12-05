@@ -710,6 +710,19 @@ GZipPkgCheck (BootParamlist *BootParamlistPtr)
 
     gBootDbg[6] = (UINT32)BootParamlistPtr->DtbOffset;
     gBootDbg[7] = OutLen;
+    {
+      /* 在解压数据里扫描 FDT 魔数，定位真正的设备树起点 */
+      UINT32 k;
+      UINT8 *Scan = (UINT8 *)BootParamlistPtr->KernelLoadAddr;
+      for (k = 0; k + 4 <= OutLen; k++) {
+        if (Scan[k] == 0xD0 && Scan[k + 1] == 0x0D &&
+            Scan[k + 2] == 0xFE && Scan[k + 3] == 0xED) {
+          gBootDbg[14] = k;
+          BootParamlistPtr->DtbOffset = k;
+          break;
+        }
+      }
+    }
     gGzOut = (VOID *)BootParamlistPtr->KernelLoadAddr;
     gGzOutSize = OutLen;
     gGzDtbOffset = BootParamlistPtr->DtbOffset;
