@@ -92,6 +92,9 @@ UINT32 gBootTrace[32] = {0};
 UINT32 gBootTraceIdx = 0;
 UINT32 gBootDbg[8] = {0};
 UINT64 gForceDtAddr = 0;
+VOID *gGzOut = NULL;
+UINT32 gGzOutSize = 0;
+UINT32 gGzDtbOffset = 0;
 
 
 STATIC QCOM_SCM_MODE_SWITCH_PROTOCOL *pQcomScmModeSwitchProtocol = NULL;
@@ -515,6 +518,12 @@ DTBImgCheckAndAppendDT (BootInfo *Info, BootParamlist *BootParamlistPtr)
           ImageBuffer = BootParamlistPtr->VendorImageBuffer;
         }
   }
+  if (BootParamlistPtr->BootingWithGzipPkgKernel && gGzOut != NULL) {
+    ImageBuffer = gGzOut;                 /* 解压后的内核+设备树 */
+    ImageSize = gGzOutSize;
+    BootParamlistPtr->DtbOffset = gGzDtbOffset;
+  }
+
   DtboImgInvalid = LoadAndValidateDtboImg (Info, BootParamlistPtr);
   if (!DtboImgInvalid) {
     // appended device tree
@@ -691,6 +700,10 @@ GZipPkgCheck (BootParamlist *BootParamlistPtr)
           DEBUG ((EFI_D_ERROR, "Decompressing kernel image failed!!!\n"));
           return RETURN_OUT_OF_RESOURCES;
     }
+
+    gGzOut = (VOID *)BootParamlistPtr->KernelLoadAddr;
+    gGzOutSize = OutLen;
+    gGzDtbOffset = BootParamlistPtr->DtbOffset;
 
     if (OutLen <= sizeof (struct kernel64_hdr *)) {
       DEBUG ((EFI_D_ERROR,
