@@ -634,6 +634,35 @@ WriteMiscCommand (CONST CHAR8 *Cmd)
   return Status;
 }
 
+/* 依据 boot 头部算出真实长度，去掉整分区转储的尾部空白 */
+STATIC UINTN
+TrimBootImageSize (CONST UINT8 *Img, UINTN Size)
+{
+  UINT32 *H = (UINT32 *)Img;
+  UINT32 Hv, Ksz, Rsz, Ssz, Psz;
+  UINTN  Need;
+
+  if (Size < 4096) {
+    return Size;
+  }
+  Hv  = H[10];
+  Ksz = H[2];
+  Rsz = (Hv >= 3) ? H[3] : H[4];
+  Ssz = (Hv >= 3) ? 0 : H[6];
+  Psz = (Hv >= 3) ? 4096 : H[9];
+  if (Psz < 512 || Psz > 65536) {
+    Psz = 4096;
+  }
+  Need  = Psz;
+  Need += ((Ksz + Psz - 1) / Psz) * Psz;
+  Need += ((Rsz + Psz - 1) / Psz) * Psz;
+  Need += ((Ssz + Psz - 1) / Psz) * Psz;
+  if (Need > 4096 && Need <= Size) {
+    return Need;
+  }
+  return Size;
+}
+
 STATIC EFI_STATUS
 WriteImageToBoot (EFI_BLOCK_IO_PROTOCOL *Bio, CONST UINT8 *Image, UINTN Size)
 {
@@ -1563,7 +1592,13 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
                 TSize > 0) {
               TBio = FindPartitionByName (L"recovery");
               if (TBio != NULL) {
+                TSize = TrimBootImageSize (TImg, TSize);
                 WriteImageToBoot (TBio, TImg, TSize);
+                {
+                  CHAR16 Lb[64];
+                  UnicodeSPrint (Lb, sizeof (Lb), L"TWRP_SLOT=%d", (UINT32)TSize);
+                  LogMsg (Lb);
+                }
               }
               FreePool (TImg);
             }
@@ -1705,8 +1740,19 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
       return EFI_NOT_FOUND;
     }
 
+    BootImgSize = TrimBootImageSize (BootImg, BootImgSize);
+    {
+      CHAR16 Lb[64];
+      UnicodeSPrint (Lb, sizeof (Lb), L"SLOT_IMG=%d", (UINT32)BootImgSize);
+      LogMsg (Lb);
+    }
     Status = WriteImageToBoot (Bio, BootImg, BootImgSize);
     if (EFI_ERROR (Status)) {
+      {
+        CHAR16 Lb[64];
+        UnicodeSPrint (Lb, sizeof (Lb), L"SLOT_WRITE_ERR=0x%lx", (UINT64)Status);
+        LogMsg (Lb);
+      }
       DrawText (48, mHeight - 210, L"WRITE SLOT FAILED", UI_WARN, UI_BG, 3);
       gBS->Stall (5000000);
       return Status;
