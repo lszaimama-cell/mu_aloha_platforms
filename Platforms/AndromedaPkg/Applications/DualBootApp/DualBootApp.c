@@ -1035,6 +1035,9 @@ BootAndroidDirect (VOID)
                    (UINT32)gBootDbg[0], (UINT32)gBootDbg[1], (UINT32)gBootDbg[2],
                    (UINT32)gBootDbg[3], (UINT32)gBootDbg[4], (UINT32)gBootDbg[5]);
     LogMsg (Lb);
+    UnicodeSPrint (Lb, sizeof (Lb), L"AD_DTB=%08x OUT=%08x",
+                   (UINT32)gBootDbg[6], (UINT32)gBootDbg[7]);
+    LogMsg (Lb);
   }
   {
     CHAR16 Lb[48];
