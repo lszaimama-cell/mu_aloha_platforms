@@ -32,6 +32,19 @@
   PrintLib
   DevicePathLib
   BootLib
+  Zlib
+  LibUfdt
+  ArmSmcLib
+  AvbLib
+  StackCanary
+  UbsanLib
+  CacheMaintenanceLib
+  ArmLib
+  HobLib
+  PerformanceLib
+  DebugPrintErrorLevelLib
+  FdtLib
+  DxeServicesTableLib
 
 [Protocols]
   gEfiGraphicsOutputProtocolGuid
@@ -42,6 +55,7 @@
   gEfiDevicePathProtocolGuid
   gEfiLoadedImageProtocolGuid
   gEfiAbsolutePointerProtocolGuid
+  gEfiEraseBlockProtocolGuid
 
 [Guids]
   gEfiFileInfoGuid
