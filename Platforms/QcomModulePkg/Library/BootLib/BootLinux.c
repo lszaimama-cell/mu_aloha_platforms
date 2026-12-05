@@ -701,6 +701,8 @@ GZipPkgCheck (BootParamlist *BootParamlistPtr)
           return RETURN_OUT_OF_RESOURCES;
     }
 
+    gBootDbg[6] = (UINT32)BootParamlistPtr->DtbOffset;
+    gBootDbg[7] = OutLen;
     gGzOut = (VOID *)BootParamlistPtr->KernelLoadAddr;
     gGzOutSize = OutLen;
     gGzDtbOffset = BootParamlistPtr->DtbOffset;
