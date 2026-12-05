@@ -92,6 +92,8 @@ UINT32 gBootTrace[32] = {0};
 UINT32 gBootTraceIdx = 0;
 UINT32 gBootDbg[16] = {0};
 UINT64 gForceDtAddr = 0;
+UINT64 gForceKernelAddr = 0;
+UINT64 gForceRamdiskAddr = 0;
 VOID *gGzOut = NULL;
 VOID *gForceSocDtb = NULL;
 UINT32 gForceSocDtbSize = 0;
@@ -702,6 +704,13 @@ GZipPkgCheck (BootParamlist *BootParamlistPtr)
   gBootDbg[3] = (UINT32)BootParamlistPtr->BootingWithGzipPkgKernel;
   gBootDbg[4] = (UINT32)BootParamlistPtr->PageSize;
 
+  /* 双系统：把内核/ramdisk 挪出 UEFI 自身占用的低地址区，避免自我覆盖 */
+  if (gForceKernelAddr != 0) {
+    BootParamlistPtr->KernelLoadAddr = gForceKernelAddr;
+  }
+  if (gForceRamdiskAddr != 0) {
+    BootParamlistPtr->RamdiskLoadAddr = gForceRamdiskAddr;
+  }
   if (gForceDtAddr != 0) {
     BootParamlistPtr->DeviceTreeLoadAddr = gForceDtAddr;
   }
