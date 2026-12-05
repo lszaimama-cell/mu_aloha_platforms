@@ -88,6 +88,8 @@ extern UINT32                        gBootTrace[32];
 extern UINT32                        gBootTraceIdx;
 extern UINT32                        gBootDbg[16];
 extern UINT64                        gForceDtAddr;
+extern VOID                         *gForceSocDtb;
+extern UINT32                        gForceSocDtbSize;
 STATIC UINTN                         mChainPath    = 0;
 STATIC EFI_STATUS                    mChainStat[4] = {0,0,0,0};
 STATIC EFI_FILE_PROTOCOL            *mRootForLog = NULL;
@@ -953,6 +955,35 @@ BootAndroidDirect (VOID)
       CHAR16 Lb[80];
       UnicodeSPrint (Lb, sizeof (Lb), L"AD_RAW_FDT=%08x N=%d", (UINT32)First, (UINT32)Cnt);
       LogMsg (Lb);
+    }
+
+    /* 校验 FDT 头部并把设备树单独复制出来，交给 BootLinux */
+    {
+      UINTN k;
+      for (k = 0; k + 8 <= ImgSize; k += 4) {
+        if (Img[k] == 0xD0 && Img[k+1] == 0x0D && Img[k+2] == 0xFE && Img[k+3] == 0xED) {
+          UINT32 Total = ((UINT32)Img[k+4] << 24) | ((UINT32)Img[k+5] << 16) |
+                         ((UINT32)Img[k+6] << 8)  |  (UINT32)Img[k+7];
+          if (Total >= 1024 && Total <= 4 * 1024 * 1024 && k + Total <= ImgSize) {
+            VOID *Copy = AllocatePool (Total);
+            if (Copy != NULL) {
+              CopyMem (Copy, Img + k, Total);
+              gForceSocDtb = Copy;
+              gForceSocDtbSize = Total;
+              {
+                CHAR16 Lb[80];
+                UnicodeSPrint (Lb, sizeof (Lb), L"AD_SOC_DTB=%08x SZ=%08x",
+                               (UINT32)k, (UINT32)Total);
+                LogMsg (Lb);
+              }
+              break;
+            }
+          }
+        }
+      }
+      if (gForceSocDtbSize == 0) {
+        LogMsg (L"AD_SOC_DTB_BAD");
+      }
     }
   }
 
