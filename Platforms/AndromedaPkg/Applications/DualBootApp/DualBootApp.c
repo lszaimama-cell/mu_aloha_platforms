@@ -88,6 +88,8 @@ extern UINT32                        gBootTrace[32];
 extern UINT32                        gBootTraceIdx;
 extern UINT32                        gBootDbg[16];
 extern UINT64                        gForceDtAddr;
+extern UINT64                        gForceKernelAddr;
+extern UINT64                        gForceRamdiskAddr;
 extern VOID                         *gForceSocDtb;
 extern UINT32                        gForceSocDtbSize;
 STATIC UINTN                         mChainPath    = 0;
@@ -1139,7 +1141,9 @@ BootDirectFrom (CONST CHAR16 *PartName)
 
   LogMsg (L"AD_CALL_BOOTLINUX");
   gBootTraceIdx = 0;
-  gForceDtAddr = 0x0000000086000000ULL;   /* 给内核解压腾出约 95MB 空间 */
+  gForceKernelAddr  = 0x0000000090000000ULL;  /* 避开 UEFI 占用的低地址 */
+  gForceRamdiskAddr = 0x0000000094000000ULL;
+  gForceDtAddr      = 0x0000000098000000ULL;
   Status = BootLinux (&Info);
   {
     CHAR16 Lb[96];
