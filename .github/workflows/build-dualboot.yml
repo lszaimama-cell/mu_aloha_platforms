@@ -11,7 +11,8 @@ env:
   WM_CI_BUILD: true
 
 jobs:
-  编译:
+  build:
+    name: 编译固件
     runs-on: ubuntu-24.04
     steps:
       - name: 拉取代码
