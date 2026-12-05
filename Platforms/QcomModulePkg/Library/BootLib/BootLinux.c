@@ -892,6 +892,10 @@ UpdateBootParamsSizeAndCmdLine (BootInfo *Info, BootParamlist *BootParamlistPtr)
 }
 
 EFI_STATUS
+/* 双系统：允许调用方指定从哪个分区读取 boot 镜像（NULL 表示用默认逻辑） */
+CHAR8 *gDualBootPartOverride = NULL;
+
+EFI_STATUS
 BootLinux (BootInfo *Info)
 {
 
@@ -940,11 +944,12 @@ BootLinux (BootInfo *Info)
   Status = GetImage (Info,
                      &BootParamlistPtr.ImageBuffer,
                      (UINTN *)&BootParamlistPtr.ImageSize,
-                     ((!Info->MultiSlotBoot ||
+                     (gDualBootPartOverride != NULL) ? gDualBootPartOverride :
+                     (((!Info->MultiSlotBoot ||
                         IsDynamicPartitionSupport ()) &&
                         (Recovery &&
                         !IsBuildUseRecoveryAsBoot ()))?
-                        "recovery" : "boot");
+                        "recovery" : "boot"));
   if (Status != EFI_SUCCESS ||
       BootParamlistPtr.ImageBuffer == NULL ||
       BootParamlistPtr.ImageSize <= 0) {
