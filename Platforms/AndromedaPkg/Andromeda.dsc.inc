@@ -453,6 +453,7 @@
       LibUfdt|QcomModulePkg/Library/LibUfdt/LibUfdt.inf
       ArmSmcLib|MdePkg/Library/ArmSmcLib/ArmSmcLib.inf
       BootLib|QcomModulePkg/Library/BootLib/BootLib.inf
+      FastbootLib|QcomModulePkg/Library/FastbootLib/FastbootLib.inf
       StackCanary|QcomModulePkg/Library/StackCanary/StackCanary.inf
       AvbLib|QcomModulePkg/Library/avb/AvbLib.inf
       UbsanLib|QcomModulePkg/Library/UbsanLib/UbsanLib.inf
