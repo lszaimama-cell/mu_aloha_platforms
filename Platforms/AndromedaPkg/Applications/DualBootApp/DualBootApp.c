@@ -663,6 +663,46 @@ TrimBootImageSize (CONST UINT8 *Img, UINTN Size)
   return Size;
 }
 
+/* 往 boot 镜像头部的 cmdline 追加参数，让 recovery 槽位也能正常启动安卓 */
+STATIC VOID
+PatchBootCmdline (UINT8 *Img, CONST CHAR8 *Extra)
+{
+  UINT32 *H = (UINT32 *)Img;
+  UINT32  Hv;
+  CHAR8  *Cmd;
+  UINT32  Cap;
+  UINTN   Len, i;
+
+  Hv = H[10];
+  if (Hv >= 3) {
+    Cmd = (CHAR8 *)Img + 44;
+    Cap = 1536;
+  } else {
+    Cmd = (CHAR8 *)Img + 64;
+    Cap = 512;
+  }
+  for (Len = 0; Len < Cap && Cmd[Len] != 0; Len++) {
+  }
+  /* 已经加过就不重复 */
+  for (i = 0; i + 5 < Len; i++) {
+    if (Cmd[i] == 'f' && Cmd[i+1] == 'o' && Cmd[i+2] == 'r' &&
+        Cmd[i+3] == 'c' && Cmd[i+4] == 'e') {
+      return;
+    }
+  }
+  {
+    UINTN EL = 0;
+    while (Extra[EL] != 0) EL++;
+    if (Len + 1 + EL + 1 >= Cap) {
+      return;
+    }
+    Cmd[Len++] = ' ';
+    CopyMem (Cmd + Len, (VOID *)Extra, EL);
+    Len += EL;
+    Cmd[Len] = 0;
+  }
+}
+
 STATIC EFI_STATUS
 WriteImageToBoot (EFI_BLOCK_IO_PROTOCOL *Bio, CONST UINT8 *Image, UINTN Size)
 {
@@ -1741,6 +1781,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
     }
 
     BootImgSize = TrimBootImageSize (BootImg, BootImgSize);
+    PatchBootCmdline (BootImg, "androidboot.force_normal_boot=1");
     {
       CHAR16 Lb[64];
       UnicodeSPrint (Lb, sizeof (Lb), L"SLOT_IMG=%d", (UINT32)BootImgSize);
