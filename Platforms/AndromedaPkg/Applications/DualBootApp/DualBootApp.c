@@ -1014,8 +1014,8 @@ BootDirectFrom (CONST CHAR16 *PartName)
       LogMsg (Lb);
     }
 
-    /* 校验 FDT 头部并把设备树单独复制出来，交给 BootLinux */
-    {
+    /* 校验 FDT 头部并把设备树单独复制出来，交给 BootLinux（只在安卓加载时） */
+    if (PartName == NULL) {
       UINTN k;
       for (k = 0; k + 8 <= ImgSize; k += 4) {
         if (Img[k] == 0xD0 && Img[k+1] == 0x0D && Img[k+2] == 0xFE && Img[k+3] == 0xED) {
@@ -1139,6 +1139,13 @@ BootDirectFrom (CONST CHAR16 *PartName)
   }
   LogMsg (L"AD_IMAGES_READY");
 
+  {
+    CHAR16 Lb[96];
+    UnicodeSPrint (Lb, sizeof (Lb), L"AD_ADDR K=%08x R=%08x D=%08x",
+                   (UINT32)gForceKernelAddr, (UINT32)gForceRamdiskAddr,
+                   (UINT32)gForceDtAddr);
+    LogMsg (Lb);
+  }
   LogMsg (L"AD_CALL_BOOTLINUX");
   gBootTraceIdx = 0;
   gForceKernelAddr  = 0x0000000090000000ULL;  /* 避开 UEFI 占用的低地址 */
