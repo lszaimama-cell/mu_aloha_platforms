@@ -1,4 +1,5 @@
-name: Build Raphael UEFI + DualBootApp
+# 编译 K20 Pro（raphael）UEFI 固件，并单独取出双系统菜单程序
+name: 编译双系统菜单程序
 
 on:
   workflow_dispatch:
@@ -10,31 +11,33 @@ env:
   WM_CI_BUILD: true
 
 jobs:
-  build:
+  编译:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - name: 拉取代码
+        uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Build firmware
+      - name: 编译固件（含菜单程序）
         run: |
           bash scripts/ci_setup.sh
           set +e
-          ./build_uefi.py -d xiaomi-raphael > /tmp/build.log 2>&1
-          echo "rc=$?" > /tmp/build.rc
-          grep -a "error:" /tmp/build.log | head -30 > /tmp/errors.txt
+          ./build_uefi.py -d xiaomi-raphael > /tmp/编译日志.txt 2>&1
+          echo "rc=$?" > /tmp/结果.txt
+          grep -a "error:" /tmp/编译日志.txt | head -30 > /tmp/错误.txt
 
-      - name: 只收 efi
+      - name: 收集产物（只取菜单程序）
         run: |
           mkdir -p out
           find Build -iname 'DualBootApp.efi' -exec cp {} out/ \;
-          cp /tmp/build.rc out/ 2>/dev/null
-          cp /tmp/errors.txt out/ 2>/dev/null
+          cp /tmp/结果.txt out/ 2>/dev/null
+          cp /tmp/错误.txt out/ 2>/dev/null
           ls -l out
 
-      - uses: actions/upload-artifact@v4
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
         with:
-          name: dualboot-efi
+          name: 菜单程序
           path: out/
           if-no-files-found: error
