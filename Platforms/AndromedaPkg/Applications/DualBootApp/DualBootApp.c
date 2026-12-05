@@ -939,6 +939,23 @@ BootAndroidDirect (VOID)
     LogMsg (Lb);
   }
 
+  /* 扫描原始镜像里的 FDT 魔数，确认设备树位置 */
+  {
+    UINTN k, Cnt = 0, First = 0;
+    for (k = 0; k + 4 <= ImgSize; k++) {
+      if (Img[k] == 0xD0 && Img[k+1] == 0x0D && Img[k+2] == 0xFE && Img[k+3] == 0xED) {
+        if (Cnt == 0) { First = k; }
+        Cnt++;
+        if (Cnt >= 200) break;
+      }
+    }
+    {
+      CHAR16 Lb[80];
+      UnicodeSPrint (Lb, sizeof (Lb), L"AD_RAW_FDT=%08x N=%d", (UINT32)First, (UINT32)Cnt);
+      LogMsg (Lb);
+    }
+  }
+
   /* 按 boot 头部裁掉尾部空白，避免申请 128MB 连续内存失败 */
   if (ImgSize >= 4096) {
     UINT32 *H = (UINT32 *)Img;
@@ -1012,6 +1029,21 @@ BootAndroidDirect (VOID)
         Info.Images[1].ImageSize   = DtboSize;
         Info.NumLoadedImages       = 2;
         LogMsg (L"AD_DTBO_OK");
+        {
+          UINTN k, Cnt = 0, First = 0;
+          for (k = 0; k + 4 <= DtboSize; k++) {
+            if (Dtbo[k] == 0xD0 && Dtbo[k+1] == 0x0D && Dtbo[k+2] == 0xFE && Dtbo[k+3] == 0xED) {
+              if (Cnt == 0) { First = k; }
+              Cnt++;
+              if (Cnt >= 200) break;
+            }
+          }
+          {
+            CHAR16 Lb[80];
+            UnicodeSPrint (Lb, sizeof (Lb), L"AD_DTBO_FDT=%08x N=%d", (UINT32)First, (UINT32)Cnt);
+            LogMsg (Lb);
+          }
+        }
       }
     }
   } else {
