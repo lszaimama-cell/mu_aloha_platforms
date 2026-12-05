@@ -1252,10 +1252,11 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
                                          L"\\EFI\\BOOT\\BOOTAA64.EFI");
         }
         if (!EFI_ERROR (R1) && !EFI_ERROR (R2)) {
-        LogMsg (L"SWAP_OK");
-        DrawText (48, mHeight - 320, L"BOOT FILES RESTORED - REBOOTING", UI_ACCENT, UI_BG, 3);
-        gBS->Stall (2000000);
-        gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+          LogMsg (L"SWAP_OK");
+          DrawText (48, mHeight - 320, L"BOOT FILES RESTORED - REBOOTING", UI_ACCENT, UI_BG, 3);
+          gBS->Stall (2000000);
+          gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+        }
       }
       LogMsg (L"SWAP_FAIL");
       FillRect (0, mHeight - 320, mWidth, 200, UI_BG);
