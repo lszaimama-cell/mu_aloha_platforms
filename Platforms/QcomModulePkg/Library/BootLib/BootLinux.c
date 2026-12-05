@@ -651,9 +651,16 @@ GZipPkgCheck (BootParamlist *BootParamlistPtr)
     return EFI_INVALID_PARAMETER;
   }
 
+  gBootDbg[0] = (UINT32)BootParamlistPtr->KernelLoadAddr;
+  gBootDbg[1] = (UINT32)BootParamlistPtr->DeviceTreeLoadAddr;
+  gBootDbg[2] = (UINT32)BootParamlistPtr->KernelSize;
+  gBootDbg[3] = (UINT32)BootParamlistPtr->BootingWithGzipPkgKernel;
+  gBootDbg[4] = (UINT32)BootParamlistPtr->PageSize;
+
   if (BootParamlistPtr->BootingWithGzipPkgKernel) {
     OutAvaiLen = BootParamlistPtr->DeviceTreeLoadAddr -
                  BootParamlistPtr->KernelLoadAddr;
+    gBootDbg[5] = (UINT32)OutAvaiLen;
 
     if (OutAvaiLen > MAX_UINT32) {
       DEBUG ((EFI_D_ERROR,
@@ -894,6 +901,7 @@ UpdateBootParamsSizeAndCmdLine (BootInfo *Info, BootParamlist *BootParamlistPtr)
 /* 双系统调试：记录 BootLinux 内部步骤 */
 UINT32 gBootTrace[32] = {0};
 UINT32 gBootTraceIdx = 0;
+UINT32 gBootDbg[8] = {0};
 #define TRC(n) do { if (gBootTraceIdx < 32) { gBootTrace[gBootTraceIdx++] = (n); } } while (0)
 
 /* 双系统：允许调用方指定从哪个分区读取 boot 镜像（NULL 表示用默认逻辑） */
