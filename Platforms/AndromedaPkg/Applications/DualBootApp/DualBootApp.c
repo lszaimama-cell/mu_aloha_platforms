@@ -486,6 +486,8 @@ ReadWholeFile (EFI_FILE_PROTOCOL *Dir, CONST CHAR16 *Path, UINT8 **OutBuf, UINTN
 /* 分区与写入                                                          */
 /* ------------------------------------------------------------------ */
 
+STATIC VOID LogMsg (CONST CHAR16 *Msg);
+
 STATIC VOID
 DumpPartitionNames (VOID)
 {
