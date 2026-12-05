@@ -1014,8 +1014,8 @@ BootDirectFrom (CONST CHAR16 *PartName)
       LogMsg (Lb);
     }
 
-    /* 校验 FDT 头部并把设备树单独复制出来，交给 BootLinux（只在安卓加载时） */
-    if (PartName == NULL) {
+    /* 校验 FDT 头部并把设备树单独复制出来，交给 BootLinux */
+    {
       UINTN k;
       for (k = 0; k + 8 <= ImgSize; k += 4) {
         if (Img[k] == 0xD0 && Img[k+1] == 0x0D && Img[k+2] == 0xFE && Img[k+3] == 0xED) {
