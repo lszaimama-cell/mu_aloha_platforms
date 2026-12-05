@@ -442,9 +442,20 @@
 [Components.common]
   Platforms/AndromedaPkg/Applications/DualBootApp/DualBootApp.inf {
     <LibraryClasses>
-      BootLib|QcomModulePkg/Library/BootLib/BootLib.inf
+      DxeServicesTableLib|MdePkg/Library/DxeServicesTableLib/DxeServicesTableLib.inf
+      CacheMaintenanceLib|ArmPkg/Library/ArmCacheMaintenanceLib/ArmCacheMaintenanceLib.inf
       Zlib|QcomModulePkg/Library/zlib/zlib.inf
+      ArmLib|ArmPkg/Library/ArmLib/ArmBaseLib.inf
+      HobLib|MdePkg/Library/DxeHobLib/DxeHobLib.inf
+      PerformanceLib|MdeModulePkg/Library/DxePerformanceLib/DxePerformanceLib.inf
+      DebugPrintErrorLevelLib|MdePkg/Library/BaseDebugPrintErrorLevelLib/BaseDebugPrintErrorLevelLib.inf
+      FdtLib|MdePkg/Library/BaseFdtLib/BaseFdtLib.inf
       LibUfdt|QcomModulePkg/Library/LibUfdt/LibUfdt.inf
+      ArmSmcLib|MdePkg/Library/ArmSmcLib/ArmSmcLib.inf
+      BootLib|QcomModulePkg/Library/BootLib/BootLib.inf
+      StackCanary|QcomModulePkg/Library/StackCanary/StackCanary.inf
+      AvbLib|QcomModulePkg/Library/avb/AvbLib.inf
+      UbsanLib|QcomModulePkg/Library/UbsanLib/UbsanLib.inf
   }
   AdvLoggerPkg/AdvancedFileLogger/AdvancedFileLogger.inf
 
