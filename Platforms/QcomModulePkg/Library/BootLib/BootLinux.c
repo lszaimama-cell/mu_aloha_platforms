@@ -381,7 +381,7 @@ ApplyOverlay (BootParamlist *BootParamlistPtr,
   if (!pre_overlay_malloc ()) {
     DEBUG ((EFI_D_ERROR,
            "ApplyOverlay: Unable to Allocate Pre Buffer for Overlay\n"));
-    return EFI_OUT_OF_RESOURCES;
+    return EFIERR (0x101);  /* 诊断码 1 */
   }
 
   TmpDtbHdr = ufdt_install_blob (AppendedDtHdr, fdt_totalsize (AppendedDtHdr));
@@ -580,7 +580,7 @@ DTBImgCheckAndAppendDT (BootInfo *Info, BootParamlist *BootParamlistPtr)
         DEBUG ((EFI_D_ERROR,
               "Unable to Allocate buffer for Overlay DT\n"));
         DeleteDtList (&DtsList);
-        return EFI_OUT_OF_RESOURCES;
+        return EFIERR (0x102);  /* 诊断码 2 */
       }
     }
 
@@ -606,7 +606,7 @@ DTBImgCheckAndAppendDT (BootInfo *Info, BootParamlist *BootParamlistPtr)
           DEBUG ((EFI_D_ERROR,
                   "Unable to Allocate buffer for HypOverlay DT num: %d\n", i));
           DeleteDtList (&DtsList);
-          return EFI_OUT_OF_RESOURCES;
+          return EFIERR (0x103);  /* 诊断码 3 */
         }
       }
     }
@@ -622,7 +622,7 @@ DTBImgCheckAndAppendDT (BootInfo *Info, BootParamlist *BootParamlistPtr)
         DEBUG ((EFI_D_ERROR,
                 "Unable to allocate buffer for Override DT\n"));
         DeleteDtList (&DtsList);
-        return EFI_OUT_OF_RESOURCES;
+        return EFIERR (0x104);  /* 诊断码 4 */
       }
     }
 
@@ -823,7 +823,7 @@ CatCmdLine (BootParamlist *BootParamlistPtr,
   if (!BootParamlistPtr->CmdLine) {
     DEBUG ((EFI_D_ERROR,
             "CatCmdLine: Failed to allocate memory for cmdline\n"));
-    return EFI_OUT_OF_RESOURCES;
+    return EFIERR (0x105);  /* 诊断码 5 */
   }
 
   /* Place the vendor_boot image cmdline first so that the cmdline
@@ -1430,7 +1430,7 @@ LoadImage (CHAR16 *Pname, VOID **ImageBuffer,
   *ImageBuffer = AllocatePages (ALIGN_PAGES (ImageSize, ALIGNMENT_MASK_4KB));
   if (!*ImageBuffer) {
     DEBUG ((EFI_D_ERROR, "No resources available for ImageBuffer\n"));
-    return EFI_OUT_OF_RESOURCES;
+    return EFIERR (0x106);  /* 诊断码 6 */
   }
 
   BootStatsSetTimeStamp (BS_KERNEL_LOAD_START);
