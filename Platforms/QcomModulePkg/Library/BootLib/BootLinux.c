@@ -548,7 +548,10 @@ DTBImgCheckAndAppendDT (BootInfo *Info, BootParamlist *BootParamlistPtr)
                        BootParamlistPtr->DtbOffset);
       }
 
-      if (!fdt_check_header (SingleDtHdr)) {
+      gBootDbg[14] = (UINT32)((UINT8 *)SingleDtHdr -
+                              (UINT8 *)BootParamlistPtr->ImageBuffer);
+      gBootDbg[9] = (UINT32)fdt_check_header (SingleDtHdr);
+      if (gBootDbg[9] == 0) {
         if ((ImageSize - BootParamlistPtr->DtbOffset) <
             fdt_totalsize (SingleDtHdr)) {
           DEBUG ((EFI_D_ERROR, "Dtb offset goes beyond the image size\n"));
