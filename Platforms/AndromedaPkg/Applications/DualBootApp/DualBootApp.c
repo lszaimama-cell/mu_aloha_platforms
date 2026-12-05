@@ -33,6 +33,10 @@
 #include <Protocol/DevicePath.h>
 #include <Protocol/LoadedImage.h>
 #include <Protocol/AbsolutePointer.h>
+/* PartitionInfo.h 与 PartitionTableUpdate.h 的宏冲突，先清掉再引入 BootLib 头 */
+#undef PARTITION_TYPE_MBR
+#undef PARTITION_TYPE_GPT
+#undef MBR_SIGNATURE
 #include <Library/BootLinux.h>
 #include <Library/Board.h>
 
