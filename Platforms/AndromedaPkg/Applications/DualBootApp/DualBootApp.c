@@ -1413,6 +1413,8 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   mRootForLog = Root;
   mEspOk = (Root != NULL);
   LogMsg (L"START");
+  WriteMiscCommand ("");
+  LogMsg (L"MISC_CLEARED");
 
   Status = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mGop);
   if (EFI_ERROR (Status)) {
@@ -1551,12 +1553,27 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
         { CHAR16 Lb[48]; UnicodeSPrint (Lb, sizeof (Lb), L"ADV_CLICK=%d", (UINT32)ASel); LogMsg (Lb); }
         switch (ASel) {
           case ADV_RECOVERY:
+          {
+            UINT8 *TImg = NULL;
+            UINTN  TSize = 0;
+            EFI_BLOCK_IO_PROTOCOL *TBio;
+            /* 把 ESP 里的 twrp.img 写回 recovery 槽位 */
+            if (mRootForLog != NULL &&
+                !EFI_ERROR (ReadWholeFile (mRootForLog, L"\\android\\twrp.img", &TImg, &TSize)) &&
+                TSize > 0) {
+              TBio = FindPartitionByName (L"recovery");
+              if (TBio != NULL) {
+                WriteImageToBoot (TBio, TImg, TSize);
+              }
+              FreePool (TImg);
+            }
             if (EFI_ERROR (WriteMiscCommand ("boot-recovery"))) {
               DrawText (mLayLeft, mHeight - 120, L"MISC WRITE FAILED", UI_WARN, UI_BG, 3);
               gBS->Stall (4000000);
             } else {
               gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
             }
+          }
             break;
           case ADV_FASTBOOT:
             if (EFI_ERROR (WriteMiscCommand ("boot-fastboot"))) {
@@ -1681,16 +1698,23 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   }
 
   {
-    EFI_BLOCK_IO_PROTOCOL *Bio = FindPartitionByName (L"boot");
+    EFI_BLOCK_IO_PROTOCOL *Bio = FindPartitionByName (L"recovery");
     if (Bio == NULL) {
-      DrawText (48, mHeight - 210, L"NO BOOT PARTITION", UI_WARN, UI_BG, 3);
+      DrawText (48, mHeight - 210, L"NO RECOVERY SLOT", UI_WARN, UI_BG, 3);
       gBS->Stall (3000000);
       return EFI_NOT_FOUND;
     }
 
     Status = WriteImageToBoot (Bio, BootImg, BootImgSize);
     if (EFI_ERROR (Status)) {
-      DrawText (48, mHeight - 210, L"WRITE FAILED - NOT REBOOTED", UI_WARN, UI_BG, 3);
+      DrawText (48, mHeight - 210, L"WRITE SLOT FAILED", UI_WARN, UI_BG, 3);
+      gBS->Stall (5000000);
+      return Status;
+    }
+    /* 让 ABL 去启动 recovery 槽位（里面现在是安卓引导） */
+    Status = WriteMiscCommand ("boot-recovery");
+    if (EFI_ERROR (Status)) {
+      DrawText (48, mHeight - 210, L"MISC WRITE FAILED", UI_WARN, UI_BG, 3);
       gBS->Stall (5000000);
       return Status;
     }
