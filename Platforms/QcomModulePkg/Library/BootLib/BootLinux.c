@@ -891,6 +891,11 @@ UpdateBootParamsSizeAndCmdLine (BootInfo *Info, BootParamlist *BootParamlistPtr)
   return EFI_SUCCESS;
 }
 
+/* 双系统调试：记录 BootLinux 内部步骤 */
+UINT32 gBootTrace[32] = {0};
+UINT32 gBootTraceIdx = 0;
+#define TRC(n) do { if (gBootTraceIdx < 32) { gBootTrace[gBootTraceIdx++] = (n); } } while (0)
+
 /* 双系统：允许调用方指定从哪个分区读取 boot 镜像（NULL 表示用默认逻辑） */
 CHAR8 *gDualBootPartOverride = NULL;
 
@@ -920,7 +925,7 @@ BootLinux (BootInfo *Info)
   }
 
   if (IsVmEnabled ()) {
-    Status = CheckAndSetVmData (&BootParamlistPtr);
+    TRC(1); Status = CheckAndSetVmData (&BootParamlistPtr);
     if (Status != EFI_SUCCESS) {
       DEBUG ((EFI_D_ERROR, "Failed to update HypData!! Status:%r\n", Status));
       return Status;
@@ -933,14 +938,14 @@ BootLinux (BootInfo *Info)
 
   if (!StrnCmp (PartitionName, (CONST CHAR16 *)L"boot",
                 StrLen ((CONST CHAR16 *)L"boot"))) {
-    Status = GetFfbmCommand (FfbmStr, FFBM_MODE_BUF_SIZE);
+    TRC(2); Status = GetFfbmCommand (FfbmStr, FFBM_MODE_BUF_SIZE);
     if (Status != EFI_SUCCESS) {
       DEBUG ((EFI_D_VERBOSE, "No Ffbm cookie found, ignore: %r\n", Status));
       FfbmStr[0] = '\0';
     }
   }
 
-  Status = GetImage (Info,
+  TRC(3); Status = GetImage (Info,
                      &BootParamlistPtr.ImageBuffer,
                      (UINTN *)&BootParamlistPtr.ImageSize,
                      (gDualBootPartOverride != NULL) ? gDualBootPartOverride :
@@ -960,7 +965,7 @@ BootLinux (BootInfo *Info)
   }
   /* Find if MDTP is enabled and Active */
 
-  Status = CheckMDTPStatus (PartitionName, Info);
+  TRC(4); Status = CheckMDTPStatus (PartitionName, Info);
   if (Status != EFI_SUCCESS) {
     return Status;
   }
@@ -968,29 +973,29 @@ BootLinux (BootInfo *Info)
   Info->HeaderVersion = ((boot_img_hdr *)
                          (BootParamlistPtr.ImageBuffer))->header_version;
 
-  Status = UpdateBootParamsSizeAndCmdLine (Info, &BootParamlistPtr);
+  TRC(5); Status = UpdateBootParamsSizeAndCmdLine (Info, &BootParamlistPtr);
   if (Status != EFI_SUCCESS) {
     return Status;
   }
 
   // Retrive Base Memory Address from Ram Partition Table
-  Status = BaseMem (&BootParamlistPtr.BaseMemory);
+  TRC(6); Status = BaseMem (&BootParamlistPtr.BaseMemory);
   if (Status != EFI_SUCCESS) {
       DEBUG ((EFI_D_ERROR, "Base memory not found!!! Status:%r\n", Status));
       return Status;
   }
 
-  Status = UpdateKernelModeAndPkg (&BootParamlistPtr);
+  TRC(7); Status = UpdateKernelModeAndPkg (&BootParamlistPtr);
   if (Status != EFI_SUCCESS) {
     return Status;
   }
 
-  Status = UpdateBootParams (&BootParamlistPtr);
+  TRC(8); Status = UpdateBootParams (&BootParamlistPtr);
   if (Status != EFI_SUCCESS) {
     return Status;
   }
   SetandGetLoadAddr (&BootParamlistPtr, LOAD_ADDR_NONE);
-  Status = GZipPkgCheck (&BootParamlistPtr);
+  TRC(9); Status = GZipPkgCheck (&BootParamlistPtr);
   if (Status != EFI_SUCCESS) {
     return Status;
   }
@@ -1036,7 +1041,7 @@ BootLinux (BootInfo *Info)
     BootDevImage = TRUE;
   }
 
-  Status = DTBImgCheckAndAppendDT (Info, &BootParamlistPtr);
+  TRC(10); Status = DTBImgCheckAndAppendDT (Info, &BootParamlistPtr);
   if (Status != EFI_SUCCESS) {
     return Status;
   }
@@ -1051,7 +1056,7 @@ BootLinux (BootInfo *Info)
    * Called before ShutdownUefiBootServices as it uses some boot service
    * functions
    */
-  Status = UpdateCmdLine (BootParamlistPtr.CmdLine, FfbmStr, Recovery,
+  TRC(11); Status = UpdateCmdLine (BootParamlistPtr.CmdLine, FfbmStr, Recovery,
                    AlarmBoot, Info->VBCmdLine, &BootParamlistPtr.FinalCmdLine,
                    Info->HeaderVersion);
   if (EFI_ERROR (Status)) {
@@ -1059,7 +1064,7 @@ BootLinux (BootInfo *Info)
     return Status;
   }
 
-  Status = LoadAddrAndDTUpdate (Info, &BootParamlistPtr);
+  TRC(12); Status = LoadAddrAndDTUpdate (Info, &BootParamlistPtr);
   if (Status != EFI_SUCCESS) {
        return Status;
   }
@@ -1078,7 +1083,7 @@ BootLinux (BootInfo *Info)
   DEBUG ((EFI_D_INFO, "\nShutting Down UEFI Boot Services: %lu ms\n",
           GetTimerCountms ()));
   /*Shut down UEFI boot services*/
-  Status = ShutdownUefiBootServices ();
+  TRC(13); Status = ShutdownUefiBootServices ();
   if (EFI_ERROR (Status)) {
     DEBUG ((EFI_D_ERROR,
             "ERROR: Can not shutdown UEFI boot services. Status=0x%X\n",
