@@ -33,6 +33,9 @@
 #include <Protocol/DevicePath.h>
 #include <Protocol/LoadedImage.h>
 #include <Protocol/AbsolutePointer.h>
+#include <Library/BootLinux.h>
+#include <Library/PartitionTableUpdate.h>
+#include <Library/Board.h>
 #include "font5x7.h"
 
 #define UI_BG       0x000B0D10
@@ -57,7 +60,7 @@
 #define MAX_IMG_SIZE (160u * 1024u * 1024u)
 
 typedef enum { SEL_WINDOWS = 0, SEL_ANDROID = 1, SEL_ADVANCED = 2 } SELECTION;
-typedef enum { ADV_RECOVERY = 0, ADV_FASTBOOT = 1, ADV_REBOOT = 2, ADV_BACK = 3 } ADVITEM;
+typedef enum { ADV_RECOVERY = 0, ADV_FASTBOOT = 1, ADV_REBOOT = 2, ADV_ANDROID = 3, ADV_BACK = 4 } ADVITEM;
 
 STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *mGop      = NULL;
 STATIC EFI_DEVICE_PATH_PROTOCOL     *mEspDevPath = NULL;
@@ -67,6 +70,7 @@ STATIC EFI_HANDLE                    mOwnDevHandle = NULL;
 STATIC EFI_STATUS                    mChainStatus  = 0;
 STATIC EFI_ABSOLUTE_POINTER_PROTOCOL *mAbsPtr      = NULL;
 STATIC UINTN                         mWaitCount    = 2;
+extern CHAR8                        *gDualBootPartOverride;
 STATIC UINTN                         mChainPath    = 0;
 STATIC EFI_STATUS                    mChainStat[4] = {0,0,0,0};
 STATIC EFI_FILE_PROTOCOL            *mRootForLog = NULL;
@@ -821,6 +825,96 @@ ChainloadWindows (EFI_HANDLE ImageHandle)
 }
 
 /* ------------------------------------------------------------------ */
+/* 真双系统：把 ESP 里的安卓镜像写进 rawdump，再由 BootLinux 加载        */
+/* ------------------------------------------------------------------ */
+
+STATIC EFI_STATUS
+BootAndroidDirect (VOID)
+{
+  EFI_STATUS             Status;
+  EFI_BLOCK_IO_PROTOCOL *Bio;
+  UINT8                 *Img = NULL;
+  UINTN                  ImgSize = 0, BlockSize, Off, Chunk;
+  UINT8                 *Tmp;
+  BootInfo               Info;
+
+  LogMsg (L"AD_START");
+
+  if (mRootForLog == NULL) {
+    LogMsg (L"AD_NO_ROOT");
+    return EFI_NOT_FOUND;
+  }
+  Status = ReadWholeFile (mRootForLog, L"\\android\\boot.img", &Img, &ImgSize);
+  if (EFI_ERROR (Status) || ImgSize == 0) {
+    LogMsg (L"AD_NO_IMAGE");
+    return EFI_NOT_FOUND;
+  }
+  {
+    CHAR16 Lb[48];
+    UnicodeSPrint (Lb, sizeof (Lb), L"AD_IMG=%d", (UINT32)ImgSize);
+    LogMsg (Lb);
+  }
+
+  /* 1) 把镜像写进 rawdump 分区 */
+  Bio = FindPartitionByName (L"rawdump");
+  if (Bio == NULL || Bio->Media == NULL) {
+    LogMsg (L"AD_NO_RAWMAP");
+    FreePool (Img);
+    return EFI_NOT_FOUND;
+  }
+  BlockSize = Bio->Media->BlockSize;
+  Chunk = (4 * 1024 * 1024 / BlockSize) * BlockSize;
+  if (Chunk == 0) Chunk = BlockSize;
+  Tmp = AllocatePool (Chunk);
+  if (Tmp == NULL) {
+    FreePool (Img);
+    return EFI_OUT_OF_RESOURCES;
+  }
+  for (Off = 0; Off < ImgSize; Off += Chunk) {
+    UINTN Len = ImgSize - Off;
+    UINTN BlocksThis;
+    if (Len > Chunk) Len = Chunk;
+    BlocksThis = (Len + BlockSize - 1) / BlockSize;
+    ZeroMem (Tmp, Chunk);
+    CopyMem (Tmp, Img + Off, Len);
+    Status = Bio->WriteBlocks (Bio, Bio->Media->MediaId, Off / BlockSize, BlocksThis * BlockSize, Tmp);
+    if (EFI_ERROR (Status)) {
+      LogMsg (L"AD_WRITE_FAIL");
+      FreePool (Tmp); FreePool (Img);
+      return Status;
+    }
+  }
+  Bio->FlushBlocks (Bio);
+  FreePool (Tmp);
+  LogMsg (L"AD_WRITTEN");
+
+  /* 2) 平台初始化 */
+  Status = EnumeratePartitions ();
+  LogMsg (EFI_ERROR (Status) ? L"AD_ENUM_FAIL" : L"AD_ENUM_OK");
+  UpdatePartitionEntries ();
+  Status = BoardInit ();
+  LogMsg (EFI_ERROR (Status) ? L"AD_BOARD_FAIL" : L"AD_BOARD_OK");
+
+  /* 3) 指定从 rawdump 读，调用 BootLinux */
+  gDualBootPartOverride = "rawdump";
+  ZeroMem (&Info, sizeof (Info));
+  Info.MultiSlotBoot    = FALSE;
+  Info.BootIntoRecovery = FALSE;
+  Info.BootReasonAlarm  = FALSE;
+  AsciiStrCpyS (Info.Pname, MAX_GPT_NAME_SIZE, "rawdump");
+
+  LogMsg (L"AD_CALL_BOOTLINUX");
+  Status = BootLinux (&Info);
+  {
+    CHAR16 Lb[48];
+    UnicodeSPrint (Lb, sizeof (Lb), L"AD_RET=0x%lx", (UINT64)Status);
+    LogMsg (Lb);
+  }
+  FreePool (Img);
+  return Status;
+}
+
+/* ------------------------------------------------------------------ */
 /* 界面                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -872,8 +966,8 @@ ComputeLayout (VOID)
 
 STATIC CONST CHAR16 *mAdvName = L"ADVANCED OPTIONS";
 STATIC CONST CHAR16 *mAdvTitle = L"ADVANCED OPTIONS";
-STATIC CONST CHAR16 *mAdvItems[] = { L"RECOVERY", L"FASTBOOT", L"REBOOT SYSTEM", L"BACK" };
-STATIC CONST CHAR16 *mAdvDesc[]  = { L"BOOT TWRP", L"BOOT BOOTLOADER", L"RESTART NOW", L"RETURN" };
+STATIC CONST CHAR16 *mAdvItems[] = { L"RECOVERY", L"FASTBOOT", L"REBOOT SYSTEM", L"ANDROID DIRECT", L"BACK" };
+STATIC CONST CHAR16 *mAdvDesc[]  = { L"BOOT TWRP", L"BOOT BOOTLOADER", L"RESTART NOW", L"UEFI LOADS KERNEL", L"RETURN" };
 
 STATIC VOID
 DrawPill (UINTN X, UINTN Y, UINTN W, UINTN H, BOOLEAN Selected, CONST CHAR16 *Text)
@@ -910,9 +1004,9 @@ STATIC VOID
 DrawAdvanced (UINTN Sel)
 {
   UINTN CardW = mWidth - 96;
-  UINTN CardH = 130;
+  UINTN CardH = 110;
   UINTN Left  = 48;
-  UINTN Top   = 260;
+  UINTN Top   = 240;
   UINTN i;
 
   FillRect (0, 0, mWidth, mHeight, UI_BG);
@@ -920,7 +1014,7 @@ DrawAdvanced (UINTN Sel)
   DrawText (Left, 120, mAdvTitle, UI_TEXT, UI_BG, 4);
   DrawText (Left, 180, L"VOL+/- SELECT   POWER = OK", UI_DIM, UI_BG, 2);
 
-  for (i = 0; i < 4; i++) {
+  for (i = 0; i < 5; i++) {
     UINTN Y = Top + i * (CardH + 24);
     UINT32 Bg = (Sel == i) ? UI_CARD_SEL : UI_CARD;
     FillRect (Left, Y, CardW, CardH, Bg);
@@ -1131,9 +1225,9 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
         continue;
       }
       if (Key.ScanCode == 0x01 || Key.UnicodeChar == L'1') {
-        ASel = (ASel == 0) ? 3 : ASel - 1;
+        ASel = (ASel == 0) ? 4 : ASel - 1;
       } else if (Key.ScanCode == 0x02 || Key.UnicodeChar == L'2') {
-        ASel = (ASel + 1) % 4;
+        ASel = (ASel + 1) % 5;
       } else if (Key.UnicodeChar == 0x1B) {
         Done = TRUE;
         ShowMenu = TRUE;
@@ -1155,6 +1249,12 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
             } else {
               gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
             }
+            break;
+          case ADV_ANDROID:
+            /* 真双系统：UEFI 自己加载安卓内核，不写 boot 分区 */
+            BootAndroidDirect ();
+            DrawText (mLayLeft, mHeight - 120, L"ANDROID DIRECT RETURNED", UI_WARN, UI_BG, 3);
+            gBS->Stall (6000000);
             break;
           case ADV_REBOOT:
             /* 纯重启：绝不碰引导，也不 chainload */
