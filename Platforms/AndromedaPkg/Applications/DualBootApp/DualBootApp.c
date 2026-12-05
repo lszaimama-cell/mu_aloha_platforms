@@ -512,10 +512,8 @@ DumpPartitionNames (VOID)
     if (EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiPartitionInfoProtocolGuid, (VOID **)&Pi))) {
       continue;
     }
-    if (Pi->Type != PARTITION_TYPE_GPT) {
-      continue;
-    }
-    UnicodeSPrint (Lb, sizeof (Lb), L"P:%s", (CHAR16 *)Pi->Info.Gpt.PartitionName);
+    UnicodeSPrint (Lb, sizeof (Lb), L"P:%s t=%d", (CHAR16 *)Pi->Info.Gpt.PartitionName,
+                   (UINT32)Pi->Type);
     LogMsg (Lb);
     Shown++;
   }
@@ -540,7 +538,6 @@ FindPartitionByName (CONST CHAR16 *Name)
   for (i = 0; i < Count; i++) {
     Status = gBS->HandleProtocol (Handles[i], &gEfiPartitionInfoProtocolGuid, (VOID **)&Pi);
     if (EFI_ERROR (Status)) continue;
-    if (Pi->Type != PARTITION_TYPE_GPT) continue;
     if (StrCmp ((CHAR16 *)Pi->Info.Gpt.PartitionName, (CHAR16 *)Name) == 0) {
       if (!EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiBlockIoProtocolGuid, (VOID **)&Bio))) {
         break;
