@@ -91,6 +91,7 @@
 UINT32 gBootTrace[32] = {0};
 UINT32 gBootTraceIdx = 0;
 UINT32 gBootDbg[8] = {0};
+UINT64 gForceDtAddr = 0;
 
 
 STATIC QCOM_SCM_MODE_SWITCH_PROTOCOL *pQcomScmModeSwitchProtocol = NULL;
@@ -662,6 +663,10 @@ GZipPkgCheck (BootParamlist *BootParamlistPtr)
   gBootDbg[2] = (UINT32)BootParamlistPtr->KernelSize;
   gBootDbg[3] = (UINT32)BootParamlistPtr->BootingWithGzipPkgKernel;
   gBootDbg[4] = (UINT32)BootParamlistPtr->PageSize;
+
+  if (gForceDtAddr != 0) {
+    BootParamlistPtr->DeviceTreeLoadAddr = gForceDtAddr;
+  }
 
   if (BootParamlistPtr->BootingWithGzipPkgKernel) {
     OutAvaiLen = BootParamlistPtr->DeviceTreeLoadAddr -
