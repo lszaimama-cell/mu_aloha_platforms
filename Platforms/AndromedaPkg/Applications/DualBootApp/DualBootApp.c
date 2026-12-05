@@ -84,6 +84,8 @@ STATIC EFI_STATUS                    mChainStatus  = 0;
 STATIC EFI_ABSOLUTE_POINTER_PROTOCOL *mAbsPtr      = NULL;
 STATIC UINTN                         mWaitCount    = 2;
 extern CHAR8                        *gDualBootPartOverride;
+extern UINT32                        gBootTrace[32];
+extern UINT32                        gBootTraceIdx;
 STATIC UINTN                         mChainPath    = 0;
 STATIC EFI_STATUS                    mChainStat[4] = {0,0,0,0};
 STATIC EFI_FILE_PROTOCOL            *mRootForLog = NULL;
@@ -1016,7 +1018,17 @@ BootAndroidDirect (VOID)
   LogMsg (L"AD_IMAGES_READY");
 
   LogMsg (L"AD_CALL_BOOTLINUX");
+  gBootTraceIdx = 0;
   Status = BootLinux (&Info);
+  {
+    CHAR16 Lb[96];
+    UINT32 k, Last = 0;
+    for (k = 0; k < gBootTraceIdx && k < 32; k++) {
+      Last = gBootTrace[k];
+    }
+    UnicodeSPrint (Lb, sizeof (Lb), L"AD_TRACE_N=%d LAST=%d", (UINT32)gBootTraceIdx, Last);
+    LogMsg (Lb);
+  }
   {
     CHAR16 Lb[48];
     UnicodeSPrint (Lb, sizeof (Lb), L"AD_RET=0x%lx", (UINT64)Status);
