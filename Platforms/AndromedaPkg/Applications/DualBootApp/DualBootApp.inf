@@ -30,6 +30,7 @@
   DebugLib
   PrintLib
   DevicePathLib
+  BootLib
 
 [Protocols]
   gEfiGraphicsOutputProtocolGuid
