@@ -521,8 +521,6 @@ DTBImgCheckAndAppendDT (BootInfo *Info, BootParamlist *BootParamlistPtr)
         }
   }
   if (BootParamlistPtr->BootingWithGzipPkgKernel && gGzOut != NULL) {
-    ImageBuffer = gGzOut;                 /* 解压后的内核+设备树 */
-    ImageSize = gGzOutSize;
     BootParamlistPtr->DtbOffset = gGzDtbOffset;
   }
 
@@ -540,8 +538,15 @@ DTBImgCheckAndAppendDT (BootInfo *Info, BootParamlist *BootParamlistPtr)
         DEBUG ((EFI_D_ERROR, "Dtb offset goes beyond the image size\n"));
         return EFI_BAD_BUFFER_SIZE;
       }
-      SingleDtHdr = (BootParamlistPtr->ImageBuffer +
-                     BootParamlistPtr->DtbOffset);
+      if (BootParamlistPtr->BootingWithGzipPkgKernel) {
+        /* 镜像布局：页头 + gzip 内核 + 设备树，偏移是相对内核的 */
+        SingleDtHdr = ((UINT8 *)BootParamlistPtr->ImageBuffer +
+                       BootParamlistPtr->PageSize +
+                       BootParamlistPtr->DtbOffset);
+      } else {
+        SingleDtHdr = (BootParamlistPtr->ImageBuffer +
+                       BootParamlistPtr->DtbOffset);
+      }
 
       if (!fdt_check_header (SingleDtHdr)) {
         if ((ImageSize - BootParamlistPtr->DtbOffset) <
