@@ -93,6 +93,8 @@ UINT32 gBootTraceIdx = 0;
 UINT32 gBootDbg[16] = {0};
 UINT64 gForceDtAddr = 0;
 VOID *gGzOut = NULL;
+VOID *gForceSocDtb = NULL;
+UINT32 gForceSocDtbSize = 0;
 UINT32 gGzOutSize = 0;
 UINT32 gGzDtbOffset = 0;
 
@@ -468,6 +470,18 @@ DTBImgCheckAndAppendDT (BootInfo *Info, BootParamlist *BootParamlistPtr)
       BootParamlistPtr == NULL) {
     DEBUG ((EFI_D_ERROR, "Invalid input parameters\n"));
     return EFI_INVALID_PARAMETER;
+  }
+
+  /* 双系统：若调用方已准备好基础设备树，直接用它，跳过查找逻辑 */
+  if (gForceSocDtb != NULL && gForceSocDtbSize > 0) {
+    if ((BootParamlistPtr->RamdiskLoadAddr - BootParamlistPtr->DeviceTreeLoadAddr) <
+        gForceSocDtbSize) {
+      return EFI_UNSUPPORTED;
+    }
+    gBS->CopyMem ((VOID *)BootParamlistPtr->DeviceTreeLoadAddr,
+                  gForceSocDtb, gForceSocDtbSize);
+    gBootDbg[15] = (UINT32)gForceSocDtbSize;
+    return EFI_SUCCESS;
   }
 
   ImageBuffer = BootParamlistPtr->ImageBuffer +
