@@ -935,6 +935,33 @@ BootAndroidDirect (VOID)
     LogMsg (Lb);
   }
 
+  /* 按 boot 头部裁掉尾部空白，避免申请 128MB 连续内存失败 */
+  if (ImgSize >= 4096) {
+    UINT32 *H = (UINT32 *)Img;
+    UINT32 Hv = H[10];
+    UINT32 Ksz = H[2];
+    UINT32 Rsz = (Hv >= 3) ? H[3] : H[4];
+    UINT32 Ssz = (Hv >= 3) ? 0 : H[6];
+    UINT32 Psz = (Hv >= 3) ? 4096 : H[9];
+    UINTN  Need;
+    if (Psz < 512 || Psz > 65536) {
+      Psz = 4096;
+    }
+    Need = Psz;
+    Need += ((Ksz + Psz - 1) / Psz) * Psz;
+    Need += ((Rsz + Psz - 1) / Psz) * Psz;
+    Need += ((Ssz + Psz - 1) / Psz) * Psz;
+    {
+      CHAR16 Lb[80];
+      UnicodeSPrint (Lb, sizeof (Lb), L"AD_TRIM hv=%d k=%d r=%d p=%d need=%d",
+                     (UINT32)Hv, (UINT32)Ksz, (UINT32)Rsz, (UINT32)Psz, (UINT32)Need);
+      LogMsg (Lb);
+    }
+    if (Need > 4096 && Need <= ImgSize) {
+      ImgSize = Need;
+    }
+  }
+
   /* 1) 平台初始化（BootLinux 依赖分区表与板级信息） */
   Status = EnumeratePartitions ();
   LogMsg (EFI_ERROR (Status) ? L"AD_ENUM_FAIL" : L"AD_ENUM_OK");
